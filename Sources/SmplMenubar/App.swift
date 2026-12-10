@@ -18,6 +18,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Thin line between Hidden and Buried, shown only while Buried is and Hidden has items.
     private var divider: NSStatusItem!
     private var window: NSWindow?
+    /// Opens the island; right of the dot. Turned off from the menu with Island Button.
+    private var islandItem: NSStatusItem!
+    private let island = Island()
+    /// Keeps a reveal up while the island waits for a picked item to appear and opens it.
+    private var holdRevealUntil: Date?
+    /// The app that was in front when this app emptied the menu bar for room; it comes back after.
+    private var appBeforeRoom: NSRunningApplication?
+    private var roomIsOpen = false
     private var hoverTimer: Timer?
     private var leftBarAt: Date?
     /// When the pointer arrived on the bar; hover reveals only after `revealDwell`,
@@ -41,9 +49,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         divider.autosaveName = Model.dividerName
         divider.button?.image = Self.dividerImage()
         divider.isVisible = false
+        islandItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        islandItem.autosaveName = Model.islandName
+        islandItem.button?.image = Self.islandImage()
+        islandItem.button?.setAccessibilityLabel("Show Island")
+        islandItem.button?.toolTip = "Show hidden items in an island"
+        islandItem.button?.target = self
+        islandItem.button?.action = #selector(islandClicked)
+        islandItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        islandItem.isVisible = Settings.islandButton
         updateIcon()
 
         model.apply()
+        // MenuBarAgent records a new item's place a moment after it appears, and an item only moves
+        // to its saved place by reappearing: so the island button is placed, then shown again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.islandItem.isVisible else { return }
+            self.model.placeIslandButton()
+            self.islandItem.isVisible = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.islandItem.isVisible = Settings.islandButton
+            }
+        }
+
+        // Someone else coming to the front ends the room; their menus are back anyway.
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeRoom(reactivate: false) }
+        }
 
         // Picks up Full Disk Access as soon as it's granted, and apps that start later.
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
@@ -81,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Quitting gives back every app this app switched off; the next launch hides them again.
     func applicationWillTerminate(_: Notification) {
         hoverTimer?.invalidate()
+        island.close()
         model.restoreForQuit()
     }
 
@@ -114,13 +147,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             leftBarAt = nil
             return
         }
-        if onBar || revealedMenuIsOpen() {
+        let holding = holdRevealUntil.map { Date() < $0 } ?? false
+        if onBar || holding || revealedMenuIsOpen() {
             leftBarAt = nil
         } else if let left = leftBarAt {
             if Date().timeIntervalSince(left) >= Self.hideDelay {
                 leftBarAt = nil
-                model.setShown(hover: false, click: false)
-                updateIcon()
+                hideAll()
             }
         } else {
             leftBarAt = Date()
@@ -184,16 +217,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showMenu()
             return
         }
+        island.close()
         if model.clickShown {
             // One write hides both sections; hover stays off until the pointer leaves the bar.
             hoverSuppressed = true
             enteredBarAt = nil
             leftBarAt = nil
-            model.setShown(hover: false, click: false)
-        } else {
-            model.setShown(hover: model.hoverShown, click: true)
+            hideAll()
+            return
         }
+        model.setShown(hover: model.hoverShown, click: true)
+        if Settings.makeRoom { openRoom() }
         updateIcon()
+    }
+
+    /// Hides everything revealed and gives the bar back to the app that was in front.
+    private func hideAll() {
+        holdRevealUntil = nil
+        model.setShown(hover: false, click: false)
+        closeRoom(reactivate: true)
+        updateIcon()
+    }
+
+    // MARK: Island
+
+    @objc private func islandClicked() {
+        if NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            showMenu()
+            return
+        }
+        if island.isOpen { return island.close() }
+        model.refresh()
+        let screen = islandItem.button?.window?.screen ?? NSScreen.main ?? NSScreen.screens[0]
+        island.show(model.islandApps, on: screen) { [weak self] id in self?.pick(id) }
+    }
+
+    /// Opens a picked app's menu bar item: reveals Hidden and Buried, makes room so the item isn't
+    /// under the front app's menus, then presses it once it's on screen. Without Accessibility the
+    /// items are left revealed to click by hand.
+    private func pick(_ id: String) {
+        holdRevealUntil = Date().addingTimeInterval(4)
+        if !model.clickShown { model.setShown(hover: model.hoverShown, click: true) }
+        updateIcon()
+        openRoom()
+        guard MenuBarItems.isTrusted(prompt: true) else {
+            holdRevealUntil = nil
+            return
+        }
+        let module = ControlCenterModules.isModule(id) ? id : nil
+        // A moment for the bar to spread out into the room before looking for the item.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            MenuBarItems.press(owners: self.model.itemOwnerIDs(id), module: module, timeout: 3) { [weak self] _ in
+                // From here an open menu keeps the reveal up, as with any other click.
+                self?.holdRevealUntil = nil
+            }
+        }
+    }
+
+    // MARK: Room
+
+    /// Arrange on screen or minimized to the Dock; either way it needs the app to stay regular.
+    private var arrangeIsOpen: Bool {
+        guard let window else { return false }
+        return window.isVisible || window.isMiniaturized
+    }
+
+    /// Brings this app to the front with no menus, so the bar has no app menus in it and every item
+    /// fits; Barbee does the same with its ShowAllMenuBarItems agent. Only a regular app owns the
+    /// menu bar's menus, so a Dock icon shows meanwhile. Skipped while Arrange is open: its menus
+    /// are short and it already has the bar.
+    private func openRoom() {
+        guard !roomIsOpen, !arrangeIsOpen else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        appBeforeRoom = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+        roomIsOpen = true
+        NSApp.mainMenu = NSMenu()
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+    }
+
+    /// Back to a menu bar app. With `reactivate`, the app that was in front comes back, so its
+    /// menus return; not when someone else already took the front.
+    private func closeRoom(reactivate: Bool) {
+        guard roomIsOpen else { return }
+        roomIsOpen = false
+        if arrangeIsOpen {
+            NSApp.mainMenu = Self.mainMenu()
+        } else {
+            NSApp.setActivationPolicy(.accessory)
+        }
+        if reactivate, NSApp.isActive { appBeforeRoom?.activate() }
+        appBeforeRoom = nil
     }
 
     private func updateIcon() {
@@ -207,6 +322,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSColor.black.withAlphaComponent(0.5).set()
             NSBezierPath(roundedRect: NSRect(x: rect.midX - 0.5, y: rect.midY - 6, width: 1, height: 12),
                          xRadius: 0.5, yRadius: 0.5).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    /// A small outlined capsule, drawn like the dot.
+    private static func islandImage() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            let capsule = NSRect(x: rect.midX - 6.5, y: rect.midY - 3.25, width: 13, height: 6.5)
+            NSColor.black.set()
+            let path = NSBezierPath(roundedRect: capsule, xRadius: 3.25, yRadius: 3.25)
+            path.lineWidth = 1.5
+            path.stroke()
             return true
         }
         image.isTemplate = true
@@ -240,11 +369,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let login = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = LoginItem.isOn ? .on : LoginItem.needsApproval ? .mixed : .off
+        let islandButton = menu.addItem(withTitle: "Island Button", action: #selector(toggleIslandButton), keyEquivalent: "")
+        islandButton.target = self
+        islandButton.state = Settings.islandButton ? .on : .off
+        let room = menu.addItem(withTitle: "Make Room When Revealing", action: #selector(toggleMakeRoom), keyEquivalent: "")
+        room.target = self
+        room.state = Settings.makeRoom ? .on : .off
+        room.toolTip = "Clicking the dot also clears the app menus from the bar, so every item fits"
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        statusItem.menu = menu
-        statusItem.button?.performClick(nil)
-        statusItem.menu = nil
+        // Shown from whichever of our items was clicked.
+        let item: NSStatusItem = NSApp.currentEvent?.window == islandItem.button?.window ? islandItem : statusItem
+        item.menu = menu
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    @objc private func toggleIslandButton() {
+        Settings.islandButton.toggle()
+        islandItem.isVisible = Settings.islandButton
+        if !Settings.islandButton { island.close() }
+    }
+
+    @objc private func toggleMakeRoom() {
+        Settings.makeRoom.toggle()
     }
 
     @objc private func resync() {
@@ -256,6 +404,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func openArrange() {
+        // Arrange gets its own menus, and the app from before the room shouldn't jump over it later.
+        closeRoom(reactivate: false)
         model.refresh()
         if window == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: ArrangeView(model: model)))
@@ -304,5 +454,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         main.addItem(withTitle: "Window", action: nil, keyEquivalent: "").submenu = windowMenu
         NSApp.windowsMenu = windowMenu
         return main
+    }
+}
+
+/// The two switches in the dot's menu.
+private enum Settings {
+    /// Whether the island button is in the menu bar. On unless turned off.
+    static var islandButton: Bool {
+        get { UserDefaults.standard.object(forKey: "islandButton") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "islandButton") }
+    }
+    /// Whether clicking the dot also makes room. Picking from the island always does.
+    static var makeRoom: Bool {
+        get { UserDefaults.standard.bool(forKey: "makeRoom") }
+        set { UserDefaults.standard.set(newValue, forKey: "makeRoom") }
     }
 }

@@ -7,6 +7,8 @@ A macOS 27 menu bar app (Swift 6, AppKit plus SwiftUI for Arrange) that hides me
 Use these words in code, comments and commit messages.
 
 - **The dot** is our own status item: Visible sits right of it, Hidden and Buried left of it. **The divider**, our second item, separates Hidden from Buried while Buried is revealed and Hidden has something on screen (`Model.hasHidden`).
+- **The island button**, our third item (`Model.islandName`), sits just right of the dot. It opens **the island**, a floating capsule under the bar listing running Hidden and Buried apps; picking one reveals, makes room and presses that app's item through Accessibility (`MenuBarItems`).
+- **Making room** brings this app to the front as a regular app with an empty main menu, so the bar has no app menus and every item fits (Barbee's ShowAllMenuBarItems agent does the same). It ends when the reveal hides or another app comes to the front.
 - **Sections**, most to least visible: **Visible**, **Hidden** (revealed by resting the pointer on the bar), **Buried** (revealed by clicking the dot), **Disabled** (never shown). Buried's stored raw value is `alwaysHidden`; keep it so saved arrangements carry over.
 - **Arrange** is the window where items are dragged between sections. Top to bottom in a column is right to left in the bar, starting from the clock (Visible), the dot (Hidden) or the divider (Buried).
 - **Modules** are Control Center's own items (Wi‑Fi, Sound, Focus), keyed `module:<name>`; UI copy calls them **system items**. They have no Disabled state: dropping one there takes it out of the menu bar and back to Add System Item.
