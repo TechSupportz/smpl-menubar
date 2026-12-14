@@ -23,6 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let island = Island()
     /// Keeps a reveal up while the island waits for a picked item to appear and opens it.
     private var holdRevealUntil: Date?
+    /// A menu opened from the island, watched so everything hides again as soon as it closes.
+    private var pickedMenu: PickedMenu?
+    /// When the watched menu was first seen closed; a brief gap while it redraws doesn't count.
+    private var pickedMenuClosedAt: Date?
     /// The app that was in front when this app emptied the menu bar for room; it comes back after.
     private var appBeforeRoom: NSRunningApplication?
     private var roomIsOpen = false
@@ -61,17 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateIcon()
 
         model.apply()
-        // MenuBarAgent records a new item's place a moment after it appears, and an item only moves
-        // to its saved place by reappearing: so the island button is placed, then shown again.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, self.islandItem.isVisible else { return }
-            self.model.placeIslandButton()
-            self.islandItem.isVisible = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                self?.islandItem.isVisible = Settings.islandButton
-            }
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.placeIslandButton() }
 
+        // The island button setting can change from the dot's menu or from Arrange.
+        islandButtonOn = Settings.islandButton
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyIslandButtonSetting() }
+        }
         // Someone else coming to the front ends the room; their menus are back anyway.
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.closeRoom(reactivate: false) }
@@ -146,6 +146,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard model.isShowing else {
             leftBarAt = nil
             return
+        }
+        if let watched = pickedMenu {
+            if revealedMenuIsOpen() {
+                pickedMenu = .open
+                pickedMenuClosedAt = nil
+            } else if case .open = watched {
+                // Closing the menu is the last click it takes: no second click on the dot.
+                let closedAt = pickedMenuClosedAt ?? Date()
+                pickedMenuClosedAt = closedAt
+                if Date().timeIntervalSince(closedAt) >= 0.3 { return hideAll() }
+            } else if case let .pressed(at) = watched, Date().timeIntervalSince(at) > 2 {
+                // It never opened; leave the reveal to the usual rules.
+                pickedMenu = nil
+            }
         }
         let holding = holdRevealUntil.map { Date() < $0 } ?? false
         if onBar || holding || revealedMenuIsOpen() {
@@ -234,6 +248,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Hides everything revealed and gives the bar back to the app that was in front.
     private func hideAll() {
         MenuBarItems.cancel()
+        pickedMenu = nil
+        pickedMenuClosedAt = nil
         holdRevealUntil = nil
         model.setShown(hover: false, click: false)
         closeRoom(reactivate: true)
@@ -271,9 +287,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             // Hiding everything or picking again in the meantime calls this press off.
             guard let self, MenuBarItems.isCurrent(ticket) else { return }
-            MenuBarItems.press(ticket: ticket, app: id, owners: self.model.itemOwnerIDs(id), module: module, timeout: 3) { [weak self] _ in
+            MenuBarItems.press(ticket: ticket, app: id, owners: self.model.itemOwnerIDs(id), module: module, timeout: 3) { [weak self] pressed in
                 // From here an open menu keeps the reveal up, as with any other click.
                 self?.holdRevealUntil = nil
+                if pressed {
+                    self?.pickedMenu = .pressed(at: Date())
+                    self?.pickedMenuClosedAt = nil
+                }
             }
         }
     }
@@ -390,8 +410,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func toggleIslandButton() {
         Settings.islandButton.toggle()
-        islandItem.isVisible = Settings.islandButton
-        if !Settings.islandButton { island.close() }
+    }
+
+    /// Shows or hides the island button to match its setting, which the dot's menu and Arrange both change.
+    /// Compared with the setting, not with `isVisible`, which flickers off while the button is placed.
+    private var islandButtonOn = true
+
+    private func applyIslandButtonSetting() {
+        let on = Settings.islandButton
+        guard islandButtonOn != on else { return }
+        islandButtonOn = on
+        islandItem.isVisible = on
+        if on {
+            // A moment for MenuBarAgent to record it before it's moved beside the dot.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.placeIslandButton() }
+        } else {
+            island.close()
+        }
+    }
+
+    /// Moves the island button beside the dot. MenuBarAgent records a new item's place a moment
+    /// after it appears, and an item only moves to its saved place by reappearing: so the button's
+    /// place is written, then it's hidden and shown again.
+    private func placeIslandButton() {
+        guard islandItem.isVisible else { return }
+        model.placeIslandButton()
+        islandItem.isVisible = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self else { return }
+            self.islandItem.isVisible = self.islandButtonOn
+        }
     }
 
     @objc private func toggleMakeRoom() {
@@ -460,16 +508,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-/// The two switches in the dot's menu.
-private enum Settings {
-    /// Whether the island button is in the menu bar. On unless turned off.
-    static var islandButton: Bool {
-        get { UserDefaults.standard.object(forKey: "islandButton") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "islandButton") }
-    }
-    /// Whether clicking the dot also makes room. Picking from the island always does.
-    static var makeRoom: Bool {
-        get { UserDefaults.standard.bool(forKey: "makeRoom") }
-        set { UserDefaults.standard.set(newValue, forKey: "makeRoom") }
-    }
+/// Where a menu opened from the island is: pressed and not yet seen, or seen open.
+private enum PickedMenu {
+    case pressed(at: Date)
+    case open
 }
