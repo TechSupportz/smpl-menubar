@@ -84,13 +84,13 @@ enum MenuBarItems {
     }
 
     /// Presses the item. A menu opened by a press can keep the call waiting until the menu closes,
-    /// so a timeout counts as pressed: clicking as well would close the menu again. Only an item
-    /// that doesn't take a press at all is clicked instead.
+    /// so a timeout counts as pressed: clicking as well would close the menu again. Any other
+    /// refusal gets a click instead: some items, like SwiftUI menu bar extras, turn the press down
+    /// with a plain failure but open on a click.
     private static func open(_ item: AXUIElement) -> Bool {
         switch AXUIElementPerformAction(item, kAXPressAction as CFString) {
         case .success, .cannotComplete: return true
-        case .actionUnsupported, .attributeUnsupported: return click(item)
-        default: return false
+        default: return click(item)
         }
     }
 
