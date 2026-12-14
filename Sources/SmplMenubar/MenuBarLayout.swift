@@ -37,7 +37,7 @@ enum MenuBarLayout {
         CFPreferencesAppSynchronize(domain)
         let dividerKey = "status:\(ownID)::\(dividerName)"
         guard var table = CFPreferencesCopyAppValue(key, domain) as? [String: Any], !table.isEmpty,
-              let dotKey = table.keys.first(where: { owner(of: $0) == ownID && $0 != dividerKey }),
+              let dotKey = dotKey(in: table, ownID: ownID, dividerKey: dividerKey),
               let dot = position(table[dotKey])
         else { return [:] }
 
@@ -78,7 +78,7 @@ enum MenuBarLayout {
         CFPreferencesAppSynchronize(domain)
         let dividerKey = "status:\(ownID)::\(dividerName)"
         guard var table = CFPreferencesCopyAppValue(key, domain) as? [String: Any],
-              let dotKey = table.keys.first(where: { owner(of: $0) == ownID && $0 != dividerKey }),
+              let dotKey = dotKey(in: table, ownID: ownID, dividerKey: dividerKey),
               let dot = position(table[dotKey])
         else { return [] }
         let items = table.keys.compactMap { key -> (key: String, rank: Int, pos: Int)? in
@@ -108,6 +108,12 @@ enum MenuBarLayout {
         CFPreferencesSetAppValue(key, table as CFDictionary, domain)
         CFPreferencesAppSynchronize(domain)
         return moved
+    }
+
+    /// The dot is our one item without a name of its own; the divider and the island button have one.
+    private static func dotKey(in table: [String: Any], ownID: String, dividerKey: String) -> String? {
+        let islandKey = "status:\(ownID)::\(Model.islandName)"
+        return table.keys.first { owner(of: $0) == ownID && $0 != dividerKey && $0 != islandKey }
     }
 
     /// An app item's owner bundle ID, or a Control Center module's own key (`module:<name>`).

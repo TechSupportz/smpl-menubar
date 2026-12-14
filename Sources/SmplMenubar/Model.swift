@@ -91,6 +91,27 @@ final class Model {
         return owners
     }
 
+    /// What the island shows: running Hidden and Buried apps, left to right as they sit in the bar
+    /// (Buried furthest left; the top of each section nearest the dot).
+    var islandApps: [MenuApp] {
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        return (apps(in: .buried).reversed() + apps(in: .hidden).reversed()).filter {
+            ControlCenterModules.isModule($0.id) || !(itemOwners[$0.id] ?? [$0.id]).isDisjoint(with: running)
+        }
+    }
+
+    /// Bundle IDs whose processes hold this app's menu bar items; Control Center for a module.
+    func itemOwnerIDs(_ id: String) -> Set<String> {
+        ControlCenterModules.isModule(id) ? [Self.controlCenterID] : itemOwners[id] ?? [id]
+    }
+
+    /// Saves the island button's place next to the dot. Visible apps on screen that had to shift
+    /// for it are cycled so they land in their new places too; usually there are none.
+    func placeIslandButton() {
+        let moved = MenuBarLayout.reorderRightOfDot(ownID: ownID, dividerName: Self.dividerName, ranks: ownerRanks(.visible))
+        cycle(apps(in: .visible).map(\.id).filter { !(itemOwners[$0] ?? [$0]).isDisjoint(with: moved) })
+    }
+
     /// Sets both flags together and writes the switches at most once, and only when
     /// what's on screen changes: every write makes macOS rebuild the affected items.
     func setShown(hover: Bool, click: Bool) {
@@ -116,6 +137,8 @@ final class Model {
 
     private let ownID = Bundle.main.bundleIdentifier ?? ""
     static let dividerName = "Divider"
+    /// Our third item, the island button. It sits just right of the dot, at the top of Visible.
+    static let islandName = "Island"
     private static let controlCenterID = "com.apple.controlcenter"
     /// App bundle ID → bundle IDs that own its menu bar items.
     private var itemOwners: [String: Set<String>] = [:]
@@ -241,6 +264,9 @@ final class Model {
     /// Owner bundle ID → the app's place in its section, for the menu bar layout.
     private func ownerRanks(_ section: Section) -> [String: Int] {
         var ranks: [String: Int] = [:]
+        // The island button, our only item in Visible, goes nearest the dot: the last rank, since
+        // rank 0 sits by the clock. The dot and the divider are left out by the layout itself.
+        if section == .visible { ranks[ownID] = .max }
         let ids = apps(in: section).map(\.id)
         // Apps not running right now keep their place after the listed ones.
         let rest = sections.filter { $0.value == section && !ids.contains($0.key) }.keys.sorted()

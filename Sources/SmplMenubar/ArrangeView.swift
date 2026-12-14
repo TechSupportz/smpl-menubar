@@ -959,6 +959,7 @@ private extension View {
 private struct Footer: View {
     @State private var launchAtLogin = LoginItem.isOn
     @State private var needsApproval = LoginItem.needsApproval
+    @AppStorage(Settings.islandButtonKey) private var islandButton = true
 
     var body: some View {
         HStack(spacing: 0) {
@@ -996,6 +997,18 @@ private struct Footer: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+            }
+
+            Divider().padding(.vertical, 10)
+
+            SettingCard(symbol: "capsule", title: "Island Button") {
+                EmptyView()
+            } control: {
+                Toggle("Island Button", isOn: $islandButton)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("A button beside the dot that shows hidden items in a floating island")
             }
 
             Divider().padding(.vertical, 10)
