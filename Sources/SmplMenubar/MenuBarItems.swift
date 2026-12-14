@@ -17,12 +17,32 @@ enum MenuBarItems {
         AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": prompt] as CFDictionary)
     }
 
-    /// Waits up to `timeout` for one of `owners`' items to be on screen, then opens it.
-    /// `module` narrows Control Center's items to one (`module:WiFi`). Reports whether it pressed.
-    static func press(owners: Set<String>, module: String?, timeout: TimeInterval, done: @escaping @MainActor (Bool) -> Void) {
+    /// Bumped by every new pick and by `cancel()`, so a press still waiting gives up quietly.
+    private static var generation = 0
+
+    /// Stops any press still waiting for its item, e.g. because the person hid everything.
+    static func cancel() { generation += 1 }
+
+    /// Calls off any earlier press and returns a ticket for a new one, to pass to `press`.
+    /// Taking it as soon as the person picks means a pick still waiting to press is replaced too.
+    static func reserve() -> Int {
+        cancel()
+        return generation
+    }
+
+    /// Whether `ticket` is still the newest press, i.e. nothing has cancelled or replaced it.
+    static func isCurrent(_ ticket: Int) -> Bool { ticket == generation }
+
+    /// Waits up to `timeout` for the app's item to be on screen, then opens it. `app` is the app's
+    /// bundle ID and `owners` every process that may hold its item (helpers included); `module`
+    /// narrows Control Center's items to one (`module:WiFi`). Reports whether it pressed; a press
+    /// that's cancelled or replaced by a newer one never reports.
+    static func press(ticket: Int, app: String, owners: Set<String>, module: String?, timeout: TimeInterval,
+                      done: @escaping @MainActor (Bool) -> Void) {
         let deadline = Date().addingTimeInterval(timeout)
         func attempt() {
-            if let item = find(owners: owners, module: module) {
+            guard isCurrent(ticket) else { return }
+            if let item = find(app: app, owners: owners, module: module, deadline: deadline) {
                 done(open(item))
             } else if Date() < deadline {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { attempt() } }
@@ -33,38 +53,72 @@ enum MenuBarItems {
         attempt()
     }
 
-    /// The first of the owners' items that's on screen.
-    private static func find(owners: Set<String>, module: String?) -> AXUIElement? {
+    /// The app's item, if it's on screen. The app's own process is looked at first. A helper's item
+    /// is only taken when the helper shows exactly one, since a helper shared by several apps can't
+    /// say which of its items is whose. Stops early once `deadline` passes, so an app that's stuck
+    /// can't hold the menu bar up for long.
+    private static func find(app: String, owners: Set<String>, module: String?, deadline: Date) -> AXUIElement? {
         let screens = screenRects()
-        // An app that's stuck shouldn't stall the menu bar. Set on the system-wide element, it's
-        // the default for every element this app asks about, including each app's items.
+        // Set on the system-wide element, it's the default for every element this app asks about,
+        // including each app's items.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
-        for app in NSWorkspace.shared.runningApplications {
-            guard let id = app.bundleIdentifier, owners.contains(id) else { continue }
-            let element = AXUIElementCreateApplication(app.processIdentifier)
+        let running = NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier.map(owners.contains) ?? false }
+        let ordered = running.filter { $0.bundleIdentifier == app } + running.filter { $0.bundleIdentifier != app }
+        for process in ordered {
+            guard Date() < deadline else { return nil }
+            let element = AXUIElementCreateApplication(process.processIdentifier)
             guard let bar = value(element, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() else { continue }
-            let items = value(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] ?? []
-            for item in items {
-                if let module, !matches(item, module: module) { continue }
-                guard let rect = frame(of: item), rect.width > 0,
-                      screens.contains(where: { $0.intersects(rect) }) else { continue }
-                return item
+            let items = (value(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] ?? []).filter { item in
+                module.map { matches(item, module: $0) } ?? true
             }
+            // Counted on screen or off: a helper's lone visible item may still share it with others.
+            let isHelper = module == nil && process.bundleIdentifier != app
+            if isHelper, items.count != 1 { continue }
+            let onScreen = items.first { item in
+                guard let rect = frame(of: item), rect.width > 0 else { return false }
+                return screens.contains { $0.contains(CGPoint(x: rect.midX, y: rect.midY)) }
+            }
+            if let onScreen { return onScreen }
         }
         return nil
     }
 
-    /// Presses the item; for one that doesn't take a press, clicks the middle of it instead.
+    /// Presses the item. A menu opened by a press can keep the call waiting until the menu closes,
+    /// so a timeout counts as pressed: clicking as well would close the menu again. Only an item
+    /// that doesn't take a press at all is clicked instead.
     private static func open(_ item: AXUIElement) -> Bool {
-        if AXUIElementPerformAction(item, kAXPressAction as CFString) == .success { return true }
+        switch AXUIElementPerformAction(item, kAXPressAction as CFString) {
+        case .success, .cannotComplete: return true
+        case .actionUnsupported, .attributeUnsupported: return click(item)
+        default: return false
+        }
+    }
+
+    /// Clicks the middle of the item, after checking the item is still what's under that point:
+    /// the bar may have shifted since it was found, and a stale point would open a neighbour.
+    private static func click(_ item: AXUIElement) -> Bool {
         guard let rect = frame(of: item) else { return false }
         let point = CGPoint(x: rect.midX, y: rect.midY)
+        guard screenRects().contains(where: { $0.contains(point) }), isItem(item, at: point) else { return false }
         for type in [CGEventType.leftMouseDown, .leftMouseUp] {
             guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
             else { return false }
             event.post(tap: .cghidEventTap)
         }
         return true
+    }
+
+    /// Whether the element under `point` is the item or something inside it.
+    private static func isItem(_ item: AXUIElement, at point: CGPoint) -> Bool {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+              var element = hit else { return false }
+        for _ in 0 ..< 4 {
+            if CFEqual(element, item) { return true }
+            guard let parent = value(element, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return false }
+            element = parent as! AXUIElement
+        }
+        return false
     }
 
     /// Words Control Center uses in its items' identifiers, by module name, where they differ from it.

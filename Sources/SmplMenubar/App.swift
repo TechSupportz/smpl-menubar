@@ -233,6 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Hides everything revealed and gives the bar back to the app that was in front.
     private func hideAll() {
+        MenuBarItems.cancel()
         holdRevealUntil = nil
         model.setShown(hover: false, click: false)
         closeRoom(reactivate: true)
@@ -256,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// under the front app's menus, then presses it once it's on screen. Without Accessibility the
     /// items are left revealed to click by hand.
     private func pick(_ id: String) {
+        let ticket = MenuBarItems.reserve()
         holdRevealUntil = Date().addingTimeInterval(4)
         if !model.clickShown { model.setShown(hover: model.hoverShown, click: true) }
         updateIcon()
@@ -267,8 +269,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let module = ControlCenterModules.isModule(id) ? id : nil
         // A moment for the bar to spread out into the room before looking for the item.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self else { return }
-            MenuBarItems.press(owners: self.model.itemOwnerIDs(id), module: module, timeout: 3) { [weak self] _ in
+            // Hiding everything or picking again in the meantime calls this press off.
+            guard let self, MenuBarItems.isCurrent(ticket) else { return }
+            MenuBarItems.press(ticket: ticket, app: id, owners: self.model.itemOwnerIDs(id), module: module, timeout: 3) { [weak self] _ in
                 // From here an open menu keeps the reveal up, as with any other click.
                 self?.holdRevealUntil = nil
             }
