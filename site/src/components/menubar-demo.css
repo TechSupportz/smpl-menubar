@@ -37,11 +37,12 @@
 .mb-wall {
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: -2;
   opacity: 0;
-  transition: opacity 700ms cubic-bezier(0.45, 0, 0.1, 1);
+  /* The old wallpaper stays put under the new one, so the fade never dips dark. */
+  transition: opacity 0s 600ms;
 }
-.mb-wall[data-on="true"] { opacity: 1; }
+.mb-wall[data-on="true"] { z-index: -1; opacity: 1; transition: opacity 600ms ease-in-out; }
 .mb-wall[data-wall="0"] {
   background:
     radial-gradient(700px 520px at calc(100% - 80px) 0, #b9d9ff 0%, transparent 70%),
@@ -74,7 +75,7 @@
   font: 500 23px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   color: #111113;
-  transition: color 400ms ease;
+  transition: color 300ms ease 150ms;
 }
 .mb-display:not([data-step="0"]) .mb-bar { color: #fff; }
 
@@ -92,30 +93,38 @@
 
 .mb-clock { flex: none; white-space: pre; letter-spacing: 0.01em; }
 
-/* A group of status items that opens from the dot, leftwards. */
-.mb-group {
-  display: grid;
-  grid-template-columns: 0fr;
-  margin-right: -30px;
-  transition: grid-template-columns 520ms cubic-bezier(0.45, 0, 0.1, 1), margin-right 520ms cubic-bezier(0.45, 0, 0.1, 1);
-}
-.mb-group[data-open="true"] { grid-template-columns: 1fr; margin-right: 0; }
-.mb-group-in {
-  min-width: 0;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 30px;
-  opacity: 0;
-  transition: opacity 260ms ease;
-}
-.mb-group[data-open="true"] .mb-group-in { opacity: 1; transition: opacity 360ms ease 160ms; }
-
 .mb-divider { flex: none; width: 2px; height: 24px; border-radius: 1px; background: currentColor; opacity: 0.5; }
 
+/* Hidden and Buried items keep their final slots so nothing to their right
+   shifts. Each icon fades and scales about its own centre instead of sliding
+   or wiping out from the dot. */
+.mb-group {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 30px;
+}
+.mb-group .mb-sym,
+.mb-group .mb-divider {
+  opacity: 0;
+  transform: scale(0.75);
+  transform-origin: center;
+  transition:
+    opacity 150ms cubic-bezier(0.5, 1, 0.89, 1),
+    transform 150ms cubic-bezier(0.5, 1, 0.89, 1);
+}
+.mb-group[data-open="true"] .mb-sym,
+.mb-group[data-open="true"] .mb-divider {
+  transform: scale(1);
+  transition:
+    opacity 200ms cubic-bezier(0.33, 1, 0.68, 1),
+    transform 200ms cubic-bezier(0.33, 1, 0.68, 1);
+}
+.mb-group[data-open="true"] .mb-sym { opacity: 1; }
+.mb-group[data-open="true"] .mb-divider { opacity: 0.5; }
+
 /* smpl's own status item: 8pt dot, filled when everything is tucked away,
-   a 1.5pt ring while anything is showing. */
+   a 1.5pt ring while anything is showing. Swaps instantly without crossfading. */
 .mb-dot-hit {
   flex: none;
   display: grid;
@@ -134,12 +143,10 @@
   border-radius: 50%;
   box-shadow: inset 0 0 0 2.4px currentColor;
   background: transparent;
-  transition: background-color 220ms ease;
 }
 .mb-dot[data-filled="true"] { background: currentColor; }
 
 .mb-hover { position: absolute; top: 0; left: calc(var(--off) + 150px); width: 80px; height: 62px; }
-.mb-rest { position: absolute; left: calc(var(--off) + 300px); top: 300px; width: 2px; height: 2px; }
 
 .mb-caption {
   position: absolute;
@@ -153,19 +160,16 @@
   line-height: 1.04;
   letter-spacing: -0.03em;
   color: #111113;
-  transition: color 400ms ease;
+  transition: color 300ms ease 150ms;
 }
 .mb-display:not([data-step="0"]) .mb-caption { color: #fff; }
 .mb-cap { display: block; }
 
 /* Compact: closer still on the corner. */
 .mb .ss-stage[data-layout="compact"] .mb-display { --off: 2400px; top: 16px; right: 16px; }
-.mb .ss-stage[data-layout="compact"] .mb-bar { padding-right: 16px; font-size: 15px; gap: 16px; height: 38px; }
-.mb .ss-stage[data-layout="compact"] .mb-group-in { gap: 16px; }
-.mb .ss-stage[data-layout="compact"] .mb-group { margin-right: -16px; }
-.mb .ss-stage[data-layout="compact"] .mb-group[data-open="true"] { margin-right: 0; }
+.mb .ss-stage[data-layout="compact"] .mb-bar { padding-right: 16px; font-size: 15px; gap: 12px; height: 38px; }
+.mb .ss-stage[data-layout="compact"] .mb-group { gap: 12px; }
 .mb .ss-stage[data-layout="compact"] .mb-caption { right: 18px; top: 74px; font-size: 30px; }
-.mb .ss-stage[data-layout="compact"] .mb-rest { left: calc(var(--off) + 150px); top: 230px; }
 .mb .ss-stage[data-layout="compact"] .mb-hover { left: calc(var(--off) + 4px); width: 40px; height: 38px; }
 .mb .ss-stage[data-layout="compact"] .mb-wall[data-wall="0"] { background: radial-gradient(360px 300px at calc(100% - 20px) 0, #b9d9ff 0%, transparent 70%), radial-gradient(420px 320px at calc(100% - 340px) 420px, #c4b0ff 0%, transparent 70%), #e1e4fb; }
 .mb .ss-stage[data-layout="compact"] .mb-wall[data-wall="1"] { background: radial-gradient(380px 300px at calc(100% - 320px) 30%, #2f2068 0%, transparent 70%), radial-gradient(400px 300px at calc(100% - 40px) 420px, #3d3ca6 0%, transparent 70%), #121230; }
@@ -184,3 +188,11 @@
   background: #000;
 }
 .mb .ss-stage[data-layout="compact"] .mb-island { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mb-group .mb-sym,
+  .mb-group .mb-divider {
+    transform: none;
+    transition: none;
+  }
+}

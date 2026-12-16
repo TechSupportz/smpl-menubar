@@ -2,13 +2,18 @@ import type React from "react";
 import { Stage, States, type Act } from "../kit";
 import "./menubar-demo.css";
 
-// One display. The pointer rests on the menu bar (hidden apps appear), clicks
-// the dot (everything appears), clicks it again and leaves (back to the start).
+// One display. The pointer rests on the menu bar (Hidden appears), clicks
+// the dot (Buried appears left of it), then clicks again (both hide together)
+// and leaves.
 
-type S = { hover: boolean; click: boolean };
+type Reveal = "none" | "hidden" | "buried";
+// The wallpaper and caption (scene) change a beat after the icons, so they
+// don't compete with them.
+type S = { reveal: Reveal; scene: 0 | 1 | 2 };
+const BEAT = 500;
 
-const initial: S = { hover: false, click: false };
-const POSTER: S = { hover: true, click: true };
+const initial: S = { reveal: "none", scene: 0 };
+const POSTER: S = { reveal: "buried", scene: 2 };
 
 const REST = { wide: { x: 420, y: 360 }, compact: { x: 170, y: 270 } };
 
@@ -57,26 +62,31 @@ const CAPTIONS = [
 async function script(a: Act<S>) {
   await a.wait(1600);
 
-  // Rest on the menu bar: hidden apps come in.
+  // Rest on the menu bar: Hidden items appear in place.
   await a.move({ at: "hover", x: 0.5, y: 0.55 });
-  await a.set({ hover: true });
+  await a.set({ reveal: "hidden" });
+  await a.wait(BEAT);
+  await a.set({ scene: 1 });
   await a.wait(2200);
 
-  // Click the dot: everything.
+  // Click the dot: Buried items and the divider appear left of Hidden.
   await a.move({ at: "dot", x: 0.62, y: 0.68 });
   await a.wait(250);
   await a.click();
-  await a.set({ click: true });
-  await a.wait(2600);
+  await a.set({ reveal: "buried" });
+  await a.wait(BEAT);
+  await a.set({ scene: 2 });
+  await a.wait(2400);
 
-  // Click it again and leave: they tuck away.
+  // Click the dot again: Hidden and Buried hide together, and hover stays
+  // quiet until the pointer leaves the bar.
   await a.click();
-  await a.set({ click: false });
-  await a.wait(600);
-  await a.move("rest");
-  await a.wait(1200);
-  await a.set({ hover: false });
-  await a.wait(1800);
+  await a.set({ reveal: "none" });
+  await a.wait(BEAT);
+  await a.set({ scene: 0 });
+  await a.wait(200);
+  await a.move(REST);
+  await a.wait(1400);
 }
 
 export default function MenuBarDemo() {
@@ -93,7 +103,9 @@ export default function MenuBarDemo() {
       className="mb"
     >
       {(s, _rect, layout) => {
-        const step = s.click ? 2 : s.hover ? 1 : 0;
+        const showHidden = s.reveal !== "none";
+        const showBuried = s.reveal === "buried";
+        const step = s.scene;
         return (
           <div className="mb-display" data-step={step}>
             <div className="mb-bezel">
@@ -105,32 +117,32 @@ export default function MenuBarDemo() {
 
               <div className="mb-bar">
                 <div className="mb-bar-space" data-target="bar" />
-                <div className="mb-group" data-open={s.click}>
-                  <div className="mb-group-in">
-                    <Sym name="clip" />
-                    <Sym name="keyboard" />
-                    <span className="mb-divider" />
-                  </div>
+                <div className="mb-group" data-open={showBuried}>
+                  <Sym name="clip" />
+                  <Sym name="keyboard" />
+                  <span className="mb-divider" />
                 </div>
-                <div className="mb-group" data-open={s.hover || s.click}>
-                  <div className="mb-group-in">
-                    <Sym name="weather" />
-                    <Sym name="music" />
-                    <Sym name="timer" />
-                  </div>
+                <div className="mb-group" data-open={showHidden}>
+                  <Sym name="weather" />
+                  <Sym name="music" />
+                  <Sym name="timer" />
                 </div>
                 <span className="mb-item mb-dot-hit" data-target="dot">
-                  <span className="mb-dot" data-filled={!(s.hover || s.click)} />
+                  <span className="mb-dot" data-filled={!showHidden} />
                 </span>
                 <Sym name="wifi" />
-                <Sym name="battery" />
-                <Sym name="search" />
-                <Sym name="control" />
+                {/* Phones are too narrow for these and Buried. */}
+                {layout === "wide" && (
+                  <>
+                    <Sym name="battery" />
+                    <Sym name="search" />
+                    <Sym name="control" />
+                  </>
+                )}
                 <span className="mb-clock">{layout === "wide" ? "Thu 6 May  9:41 AM" : "9:41 AM"}</span>
               </div>
 
               <div className="mb-hover" data-target="hover" />
-              <div className="mb-rest" data-target="rest" />
 
               <div className="mb-caption">
                 <States
