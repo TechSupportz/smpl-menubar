@@ -1,6 +1,6 @@
 # Website action counts
 
-Only the website sends analytics. The macOS app remains offline.
+Only the website sends analytics. The macOS app sends none; it only contacts GitHub for updates.
 
 ## Private dashboard verification plan
 

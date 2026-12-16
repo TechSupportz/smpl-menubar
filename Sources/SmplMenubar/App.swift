@@ -45,6 +45,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         model.apply()
 
+        Updater.shared.isIdle = { [weak self] in
+            guard let self else { return false }
+            // Regular while Arrange is open, even minimized or hidden.
+            return NSApp.activationPolicy() != .regular && !self.model.isShowing && NSApp.modalWindow == nil
+        }
+        Updater.shared.canQuit = { [model] in !model.isDragging && NSApp.modalWindow == nil }
+        Updater.shared.restoreItems = { [model] in model.restoreForQuit() }
+        Updater.shared.hideItems = { [model] in model.apply() }
         // Picks up Full Disk Access as soon as it's granted, and apps that start later.
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -60,10 +68,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             MainActor.assumeIsolated { self?.tickHover() }
         }
 
-        // Opening the app yourself brings up Arrange; starting at login stays in the menu bar.
-        if model.accessError || !Self.launchedAsLoginItem() {
+        // Opening the app yourself brings up Arrange; starting at login or after an automatic
+        // update stays in the menu bar.
+        let quiet = Self.launchedAsLoginItem() || CommandLine.arguments.contains(Updater.quietLaunchArgument)
+        if model.accessError || !quiet {
             openArrange()
         }
+        // After Arrange, so an automatic update sees whether it's open.
+        Updater.shared.start()
     }
 
     private static func launchedAsLoginItem() -> Bool {
@@ -81,6 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Quitting gives back every app this app switched off; the next launch hides them again.
     func applicationWillTerminate(_: Notification) {
         hoverTimer?.invalidate()
+        Updater.shared.discardStaged()
+        // An update already gave them back, before it replaced the app.
+        guard !Updater.shared.hasReplacedApp else { return }
         model.restoreForQuit()
     }
 
@@ -240,7 +255,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let login = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = LoginItem.isOn ? .on : LoginItem.needsApproval ? .mixed : .off
+        let updater = Updater.shared
+        let automatic = menu.addItem(withTitle: "Update Automatically", action: #selector(toggleAutomatic), keyEquivalent: "")
+        automatic.target = self
+        automatic.state = updater.isAutomatic ? .on : .off
         menu.addItem(.separator())
+        let update = menu.addItem(withTitle: updater.isInstalling ? "Updating…"
+                                      : updater.available.map { "Update to \($0.version)…" } ?? "Check for Updates…",
+                                  action: updater.isInstalling ? nil : #selector(self.update), keyEquivalent: "")
+        update.target = self
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
@@ -249,6 +272,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func resync() {
         model.resync()
+    }
+
+    @objc private func update() {
+        if Updater.shared.available != nil {
+            Updater.shared.offer()
+        } else {
+            Updater.shared.checkNow()
+        }
+    }
+
+    @objc private func toggleAutomatic() {
+        Updater.shared.isAutomatic.toggle()
     }
 
     @objc private func toggleLogin() {

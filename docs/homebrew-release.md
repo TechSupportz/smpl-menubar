@@ -155,7 +155,8 @@ open /Applications/smpl.menubar.app
 ```
 
 Grant **Full Disk Access** in System Settings → Privacy & Security when prompted.
-Update with `brew upgrade --cask smpl-menubar`.
+The app updates itself (the cask says `auto_updates true`, so a plain `brew upgrade` may skip it);
+`brew upgrade --cask smpl-menubar` also works.
 
 Normal uninstall preserves settings and recovery backups. `brew uninstall --cask
 --zap smpl-menubar` removes both: quit the app and restore any desired menu bar

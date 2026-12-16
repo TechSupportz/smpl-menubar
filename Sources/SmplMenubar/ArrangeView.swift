@@ -44,6 +44,11 @@ struct ArrangeView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
 
+            if let release = Updater.shared.available {
+                UpdateBanner(release: release)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             HStack(alignment: .top, spacing: 12) {
                 ForEach(Section.allCases) { section in
                     SectionCard(section: section, model: model, drag: drag)
@@ -57,6 +62,7 @@ struct ArrangeView: View {
                 .gesture(WindowDragGesture())
         }
         .animation(.smooth(duration: 0.3), value: model.accessError)
+        .animation(.smooth(duration: 0.3), value: Updater.shared.available?.version)
     }
 }
 
@@ -926,6 +932,37 @@ private struct AccessBanner: View {
     }
 }
 
+/// Stays while an update is waiting. It says what updating does, so its button installs straight away.
+private struct UpdateBanner: View {
+    let release: Updater.Release
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.title2)
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("smpl.menubar \(release.version) is available").font(.body.weight(.medium))
+                Text("The app will restart, and your hidden items will show for a moment.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            if Updater.shared.isInstalling {
+                ProgressView().controlSize(.small)
+                Text("Updating…").foregroundStyle(.secondary)
+            } else {
+                Link("What’s New", destination: release.page)
+                Button("Update") { Updater.shared.installAvailable() }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(14)
+        .groupBox(highlight: .accent)
+    }
+}
+
 private enum SectionHighlight: Equatable {
     case none, accent, destructive
 }
@@ -1005,14 +1042,13 @@ private struct Footer: View {
             } control: {
                 HideDelayPicker()
             }
-
     }
 
     private var credits: some View {
             VStack(alignment: .trailing, spacing: 2) {
                 Link("built by nitish", destination: URL(string: "https://github.com/TechSupportz/smpl-menubar")!)
                     .foregroundStyle(.secondary)
-                Text(appVersion)
+                Text("v" + Updater.currentVersion)
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
             }
@@ -1054,10 +1090,6 @@ private struct SettingCard<Caption: View, Control: View>: View {
         .frame(minWidth: 240)
         .fixedSize(horizontal: true, vertical: false)
     }
-}
-
-private var appVersion: String {
-    "v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")
 }
 
 /// Choices for how long revealed items stay after the pointer leaves the menu bar.

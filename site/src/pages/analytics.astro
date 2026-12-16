@@ -26,7 +26,7 @@ import "../styles/global.css";
         <p id="empty" hidden>No actions recorded in this period.</p>
         <details><summary>View daily counts</summary><div class="table-wrap"><table><thead><tr><th scope="col">Date (UTC)</th><th scope="col">Downloads</th><th scope="col">Command copies</th></tr></thead><tbody id="rows"></tbody></table></div></details>
       </section>
-      <footer>Counts include repeat actions and may include bots. These are not unique users or confirmed installs. Dates use UTC; new events can take a little time to appear. Cloudflare sampling may affect estimates. The app stays offline.</footer>
+      <footer>Counts include repeat actions and may include bots. These are not unique users or confirmed installs. Dates use UTC; new events can take a little time to appear. Cloudflare sampling may affect estimates. The app sends no analytics.</footer>
     </main>
     <script>
       const range = document.querySelector<HTMLSelectElement>("#range")!;

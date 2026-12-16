@@ -30,6 +30,10 @@ None of this is public API, and all of it needs Full Disk Access. Each store's d
 - `build.sh` stops the running app with `pkill`, which skips quit-restore, so items it hid stay off until the new build launches. Pass `--run`, or quit the app first.
 - There is no test target, by design: the failures here come from real pointer geometry and system cost. Check a change with `swift build`, then by using the installed app in the real menu bar. Testing hides your own menu bar items; leave the real Control Center and MenuBarAgent preferences in place rather than resetting them.
 
+## Updates
+
+`Updater` offers the latest GitHub release and replaces the app in place. Unless Update Automatically is switched off in the dot's menu, it installs without asking, but only while Arrange is closed and nothing is revealed. It depends on the ZIP's name, the app's name inside it, the bundle ID and the Developer ID team; changing any of them strands installed copies. Hidden items are confirmed restored before the app is replaced, and from there to quitting nothing may suspend, show an alert or write protected settings. Only Developer ID builds update without being asked.
+
 ## Releases
 
 Releases run locally through `scripts/publish.sh` (`bump`, commit and push, `draft`, `publish`). Publishing triggers `.github/workflows/homebrew-tap.yml`, which updates the tap. Keep `dist/VERSION/` between `draft` and `publish`. Read [docs/homebrew-release.md](docs/homebrew-release.md) before release, signing or cask work.
@@ -40,7 +44,7 @@ Comments and UI copy are short and plain, written for the person using the app: 
 
 ## Site
 
-`site/` is Astro on Cloudflare Workers, using pnpm. Only the website collects analytics; the app stays offline, as the README promises. `pnpm dev` skips the Worker, so routes and Access checks need the Worker-backed checks in [docs/site-analytics.md](docs/site-analytics.md). Read it before changing events, the `/analytics` dashboard or deployment.
+`site/` is Astro on Cloudflare Workers, using pnpm. Only the website collects analytics; the app's only network requests are the update check and download from GitHub (`Updater`), as the README promises. `pnpm dev` skips the Worker, so routes and Access checks need the Worker-backed checks in [docs/site-analytics.md](docs/site-analytics.md). Read it before changing events, the `/analytics` dashboard or deployment.
 
 ## Plans
 

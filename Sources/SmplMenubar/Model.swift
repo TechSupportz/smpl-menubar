@@ -418,9 +418,15 @@ final class Model {
     /// On quit, switches back on every app this app switched off, except Disabled ones, which stay
     /// off like a System Settings switch. `managed` is kept, so the next launch hides them again,
     /// and a crash before this leaves enough to recover.
-    func restoreForQuit() {
+    /// Returns false if that couldn't be confirmed.
+    @discardableResult
+    func restoreForQuit() -> Bool {
         let changes = Dictionary(uniqueKeysWithValues: managed.filter { sections[$0] != .disabled }.map { ($0, true) })
-        accessError = !Self.setSwitches(changes)
+        let ok = Self.setSwitches(changes)
+        accessError = !ok
+        // So apply() hides them again if the app stays open after all (a failed update).
+        lastWritten = nil
+        return ok
     }
 
     /// Writes app switches and module switches, each to its own place.

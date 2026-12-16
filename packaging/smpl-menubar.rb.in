@@ -7,6 +7,7 @@ cask "smpl-menubar" do
   desc "Hide and arrange menu bar icons"
   homepage "https://github.com/TechSupportz/smpl-menubar"
 
+  auto_updates true
   depends_on macos: :golden_gate
 
   app "smpl.menubar.app"

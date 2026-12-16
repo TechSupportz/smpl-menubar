@@ -35,9 +35,14 @@ open /Applications/smpl.menubar.app
 ```
 
 The app must be in `/Applications` for macOS 27 to show its menu bar icon.
-Update with `brew upgrade --cask smpl-menubar`.
 
 You can also download the signed and notarized app from [GitHub Releases](https://github.com/TechSupportz/smpl-menubar/releases/latest).
+
+### Updates
+
+smpl.menubar checks for a new version when it opens and once a day after that, and installs it by itself. It restarts to do so, once Arrange is closed and no hidden apps are showing. To install a waiting update straight away, right-click the dot or click **Update** at the top of Arrange.
+
+To choose when to update, right-click the dot and turn off **Update Automatically**.
 
 ### Build from source
 
@@ -55,7 +60,7 @@ The first time it opens, smpl.menubar asks for **Full Disk Access**. The menu ba
 
 ## Privacy
 
-There are no accounts, analytics or network requests. Everything stays on your Mac.
+There are no accounts or analytics, and your arrangement stays on your Mac. The only network requests go to GitHub, to check for updates (when the app opens, daily after that, and when you ask) and to download them.
 
 ## License
 
