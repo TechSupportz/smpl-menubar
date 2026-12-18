@@ -189,9 +189,11 @@ final class Model {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    // The lookup can come back empty for a moment while another app quits, so
+                    // every process ID seen is remembered: only a new one is a restart.
                     let now = Self.currentAgentPIDs()
                     let restarted = !now.isSubset(of: self.agentPIDs)
-                    self.agentPIDs = now
+                    self.agentPIDs.formUnion(now)
                     if restarted { self.hideIndicator(after: 1.5) }
                 }
             }
