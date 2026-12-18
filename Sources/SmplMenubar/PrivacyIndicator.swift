@@ -26,28 +26,45 @@ enum PrivacyIndicator {
         MenuApp(id: id, name: "Privacy Indicator", icon: ControlCenterModules.tile(symbol: "square.stack.3d.up.fill"))
     }
 
+    /// Whether no pill setting is waiting to be put back.
+    static var isPillRestored: Bool { UserDefaults.standard.object(forKey: savedKey) == nil }
+
     /// Turns the pill off, keeping the setting it had; turning it back on restores that, so a pill
-    /// you switched off yourself stays off. Returns whether anything changed.
+    /// you switched off yourself stays off. The saved setting is kept until the restore reads back,
+    /// so a failed one is tried again. Returns whether a write was confirmed.
     @discardableResult
     static func setPillAllowed(_ allowed: Bool) -> Bool {
-        CFPreferencesAppSynchronize(domain)
-        let stored = CFPreferencesCopyAppValue(key, domain)
         // Never replace a table in a shape this doesn't know.
-        guard stored == nil || stored is [String: Any] else { return false }
-        var records = stored as? [String: Any] ?? [:]
+        guard var records = readRecords() else { return false }
         let current = (records[id] as? NSNumber)?.intValue
         let defaults = UserDefaults.standard
+        let want: Int?
         if allowed {
             // Nothing saved means this app didn't turn it off. -1 stands for no setting at all.
             guard let saved = defaults.object(forKey: savedKey) as? Int else { return false }
-            records[id] = saved < 0 ? nil : saved
-            defaults.removeObject(forKey: savedKey)
+            want = saved < 0 ? nil : saved
+            if current == want {
+                defaults.removeObject(forKey: savedKey)
+                return false
+            }
         } else {
             guard current != 0 else { return false }
+            // Saved before the write, so one that lands unconfirmed is still undone.
             defaults.set(current ?? -1, forKey: savedKey)
-            records[id] = 0
+            want = 0
         }
+        records[id] = want
         CFPreferencesSetAppValue(key, records as CFDictionary, domain)
-        return CFPreferencesAppSynchronize(domain)
+        guard CFPreferencesAppSynchronize(domain), let now = readRecords(),
+              (now[id] as? NSNumber)?.intValue == want else { return false }
+        if allowed { defaults.removeObject(forKey: savedKey) }
+        return true
+    }
+
+    /// The authorization table, empty when there's none, nil when it's in a shape this doesn't know.
+    private static func readRecords() -> [String: Any]? {
+        CFPreferencesAppSynchronize(domain)
+        guard let stored = CFPreferencesCopyAppValue(key, domain) else { return [:] }
+        return stored as? [String: Any]
     }
 }

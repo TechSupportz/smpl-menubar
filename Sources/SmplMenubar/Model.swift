@@ -130,15 +130,24 @@ final class Model {
         managed = Defaults.managed
         order = Defaults.order
         migrateDisabled()
-        OtherSwitch.startWeatherIfNeeded()
+        // Only when it belongs in Visible: one meant to be hidden could finish starting after
+        // the first write hides it, and stay in the bar.
+        if (sections[ControlCenterModules.prefix + "Weather"] ?? .visible) == .visible {
+            OtherSwitch.startWeatherIfNeeded()
+        }
         refresh()
         watchAgents()
     }
 
     /// The privacy indicator can't be revealed and hidden like an app, and macOS pins Spotlight in
-    /// place, so they're only ever Visible or Disabled.
+    /// place, so they're only ever Visible or Disabled (for Spotlight, taken out of the menu bar).
     static func canMove(_ id: String, to section: Section) -> Bool {
         (id != PrivacyIndicator.id && !ControlCenterModules.isPinned(id)) || section == .visible || section == .disabled
+    }
+
+    /// Why an item that `canMove` limits can't go everywhere, for Arrange.
+    static func placementHint(_ id: String) -> String {
+        ControlCenterModules.isPinned(id) ? "macOS keeps it beside Control Center" : "Only Visible or Disabled"
     }
 
     /// Hides everything that should be hidden, at launch or after `restoreForQuit` when the app stays open.
@@ -152,10 +161,20 @@ final class Model {
     private func hideIndicator(after delay: TimeInterval) {
         pendingIndicatorHide?.cancel()
         guard PrivacyIndicator.isSupported, sections[PrivacyIndicator.id] == .disabled else { return }
+        // Ours before either write, so moving it back or quitting puts the pill back too.
+        if !managed.contains(PrivacyIndicator.id) { managed.insert(PrivacyIndicator.id) }
         let pillChanged = PrivacyIndicator.setPillAllowed(false)
+        // The switches may still match the last write, but the pill doesn't: moving it back must write.
+        if pillChanged { lastWritten = nil }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.sections[PrivacyIndicator.id] == .disabled else { return }
-            self.cycle([PrivacyIndicator.id: true])
+            // Nothing on screen to drop: just make sure the switch is off. Starting the agent
+            // brings us back here (`watchAgents`).
+            guard !NSRunningApplication.runningApplications(withBundleIdentifier: PrivacyIndicator.id).isEmpty else {
+                return self.apply()
+            }
+            // The switch has to really go on and off again; if it didn't go on, try the whole thing later.
+            if !self.cycle([PrivacyIndicator.id: true]) { self.hideIndicator(after: 3) }
         }
         pendingIndicatorHide = work
         DispatchQueue.main.asyncAfter(deadline: .now() + (pillChanged ? max(delay, 1.5) : delay), execute: work)
@@ -239,6 +258,8 @@ final class Model {
         // A system item has no use in Disabled: it's simply taken out of the menu bar.
         if section == .disabled, ControlCenterModules.isModule(id) { return removeModule(id) }
         let oldSection = self.section(of: id)
+        // macOS keeps Spotlight beside Control Center whatever the order says.
+        if oldSection == section, ControlCenterModules.isPinned(id) { return }
         // Dragging an app switched off elsewhere out of Disabled hands it to this app.
         let adopting = offElsewhere.contains(id) && section != .disabled
         if adopting {
@@ -398,17 +419,21 @@ final class Model {
     }
 
     /// Switches `ids` off, then a moment later writes every switch from the state as it is then.
-    private func cycle(_ ids: [String]) {
+    @discardableResult
+    private func cycle(_ ids: [String]) -> Bool {
         cycle(Dictionary(uniqueKeysWithValues: ids.map { ($0, false) }))
     }
 
     /// Writes `changes`, then a moment later writes every switch from the state as it is then.
-    private func cycle(_ changes: [String: Bool]) {
-        guard !changes.isEmpty else { return }
+    /// Returns whether the first write was confirmed.
+    @discardableResult
+    private func cycle(_ changes: [String: Bool]) -> Bool {
+        guard !changes.isEmpty else { return true }
         // Apps switched off count as ours meanwhile, so quitting restores them.
         managed.formUnion(changes.filter { !$0.value }.keys)
         lastWritten = nil
-        if !Self.setSwitches(changes) {
+        let ok = Self.setSwitches(changes)
+        if !ok {
             accessError = true
             writePending = true
         }
@@ -421,6 +446,7 @@ final class Model {
             self.lastWritten = nil
             self.apply()
         }
+        return ok
     }
 
     @discardableResult
@@ -450,7 +476,7 @@ final class Model {
                entries.contains(where: { $0.bundleID == indicator && !$0.isAllowed }) {
                 elsewhere.insert(indicator)
             }
-            if running.contains(indicator) || sections[indicator] == .disabled {
+            if running.contains(indicator) || sections[indicator] == .disabled || elsewhere.contains(indicator) {
                 listed.append(makeApp(indicator))
             }
         }
@@ -516,7 +542,7 @@ final class Model {
             .map { ($0, true) })
         pendingIndicatorHide?.cancel()
         PrivacyIndicator.setPillAllowed(true)
-        let ok = Self.setSwitches(changes)
+        let ok = Self.setSwitches(changes) && PrivacyIndicator.isPillRestored
         accessError = !ok
         // So apply() hides them again if the app stays open after all (a failed update).
         lastWritten = nil

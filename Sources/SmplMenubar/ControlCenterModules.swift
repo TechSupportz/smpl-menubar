@@ -47,7 +47,8 @@ enum ControlCenterModules {
     ]
 
     private static func other(_ id: String) -> OtherSwitch? {
-        others[String(id.dropFirst(prefix.count))]
+        guard isModule(id) else { return nil }
+        return others[String(id.dropFirst(prefix.count))]
     }
 
     /// Who owns the menus a module opens.

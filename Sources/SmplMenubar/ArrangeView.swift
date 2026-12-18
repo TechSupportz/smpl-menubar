@@ -238,7 +238,7 @@ private struct SectionCard: View {
             .opacity(isRejected ? 0.28 : (isDisallowed ? 0.42 : 1))
             .overlay(alignment: .top) {
                 if isRejected {
-                    DisallowedDropNotice(section: section)
+                    DisallowedDropNotice(section: section, hint: drag.app.map { Model.placementHint($0.id) } ?? "")
                         .padding(.top, 2)
                         .allowsHitTesting(false)
                         .transition(
@@ -316,6 +316,7 @@ private struct PlaceholderSlot: View {
 
 private struct DisallowedDropNotice: View {
     let section: Section
+    let hint: String
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -328,7 +329,7 @@ private struct DisallowedDropNotice: View {
                 Text("Can’t be \(section.title)")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.primary)
-                Text("Only Visible or Disabled")
+                Text(hint)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -372,7 +373,8 @@ private struct DraggableRow: View {
             }
         }
         .help(app.id == PrivacyIndicator.id
-            ? "Shows when apps use System & App Protection Override. It can only be Visible or Disabled." : "")
+            ? "Shows when apps use System & App Protection Override. It can only be Visible or Disabled."
+            : ControlCenterModules.isPinned(app.id) ? "macOS keeps it beside Control Center, so it can only be Visible." : "")
         .padding(.vertical, isDraggedSource ? 0 : DragState.rowVerticalPadding)
         .frame(height: isDraggedSource ? 0 : nil)
         .opacity(isDraggedSource ? 0 : 1)
@@ -467,7 +469,7 @@ private struct FloatingDragCard: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                             .accessibilityHidden(true)
-                        Text("Only Visible or Disabled")
+                        Text(Model.placementHint(app.id))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.primary)
                     }
@@ -684,7 +686,7 @@ private final class DragState {
         installKeyMonitor(model: model)
         startAutoScroll(model: model)
         if Section.allCases.contains(where: { !Model.canMove(app.id, to: $0) }) {
-            announce("Dragging \(app.name). Only Visible or Disabled.")
+            announce("Dragging \(app.name). \(Model.placementHint(app.id)).")
         }
 
         // Defer one turn so the card renders at rest first, then springs up smoothly.
@@ -871,7 +873,7 @@ private final class DragState {
             updateActiveCursor()
         }
         if let rejected = nextRejectedSection, enteredNewRejectedSection {
-            announce("Can’t be \(rejected.title). Only Visible or Disabled.")
+            announce("Can’t be \(rejected.title). \(Model.placementHint(draggedApp.id)).")
         }
     }
 

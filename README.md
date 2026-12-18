@@ -58,7 +58,7 @@ cd smpl-menubar
 
 ### Full Disk Access
 
-The first time it opens, smpl.menubar asks for **Full Disk Access**. The menu bar switches live in a protected file, and this is the only way to change them. It only touches the menu bar's own settings, and it keeps a copy of the original list in `~/Library/Application Support/smpl-menubar` in case you ever want it back.
+The first time it opens, smpl.menubar asks for **Full Disk Access**. The menu bar switches live in a protected file, and this is the only way to change them. It only touches the menu bar's own settings, plus the Privacy Indicator's Live Activity setting and Weather's menu bar agent when you move those. It keeps a copy of the original list in `~/Library/Application Support/smpl-menubar` in case you ever want it back.
 
 ## Privacy
 

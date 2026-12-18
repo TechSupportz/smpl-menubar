@@ -65,18 +65,18 @@ enum OtherSwitch {
         case .menuExtra(let extra):
             return extra.setShown(show)
         case .siri:
-            Self.set("StatusMenuVisible", show, "com.apple.Siri")
-            Self.setControlCenterNumber("Siri", show)
+            guard Self.set("StatusMenuVisible", show, "com.apple.Siri"),
+                  Self.setControlCenterNumber("Siri", show) else { return false }
             DistributedNotificationCenter.default().postNotificationName(
                 .init("com.apple.Siri.StatusMenuVisibilityChanged"), object: nil, userInfo: nil, deliverImmediately: true)
         case .spotlight:
-            Self.set("MenuItemHidden", !show, "com.apple.Spotlight", host: true)
-            Self.setControlCenterNumber("Spotlight", show)
+            guard Self.set("MenuItemHidden", !show, "com.apple.Spotlight", host: true),
+                  Self.setControlCenterNumber("Spotlight", show) else { return false }
         case .textInput:
-            Self.set("visible", show, "com.apple.TextInputMenu")
+            guard Self.set("visible", show, "com.apple.TextInputMenu") else { return false }
         case .weather:
-            Self.setControlCenterNumber("Weather", show)
-            Self.setWeatherRunning(show)
+            if Self.weatherSwitchedOn != show, !Self.setControlCenterNumber("Weather", show) { return false }
+            guard Self.setWeatherRunning(show) else { return false }
         }
         return isShown == show
     }
@@ -99,22 +99,33 @@ enum OtherSwitch {
         return ((value as? NSNumber)?.intValue ?? 0) & 0x2 != 0
     }
 
-    private static func setWeatherRunning(_ run: Bool) {
+    /// Starts or stops Weather's agent. Starting finishes later, so it's stopped again if it was
+    /// switched off meanwhile. Returns false if stopping it was refused.
+    @discardableResult
+    private static func setWeatherRunning(_ run: Bool) -> Bool {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: weatherID)
         if run {
-            guard running.isEmpty else { return }
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = false
-            config.addsToRecentItems = false
-            NSWorkspace.shared.openApplication(at: weatherURL, configuration: config)
-        } else {
-            running.forEach { $0.terminate() }
+            guard running.isEmpty else { return true }
+            // Through `open`, which carries on if this app quits first: NSWorkspace drops the
+            // request when it does, so restoring Weather on quit never started it.
+            let open = Process()
+            open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            open.arguments = ["-g", weatherURL.path]
+            guard (try? open.run()) != nil else { return false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                MainActor.assumeIsolated {
+                    guard !weatherSwitchedOn else { return }
+                    NSRunningApplication.runningApplications(withBundleIdentifier: weatherID).forEach { $0.terminate() }
+                }
+            }
+            return true
         }
+        return running.allSatisfy { $0.terminate() }
     }
 
-    private static func setControlCenterNumber(_ name: String, _ show: Bool) {
+    private static func setControlCenterNumber(_ name: String, _ show: Bool) -> Bool {
         CFPreferencesSetValue(name as CFString, (show ? 2 : 8) as CFNumber, controlCenter, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
-        CFPreferencesSynchronize(controlCenter, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+        return CFPreferencesSynchronize(controlCenter, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
     }
 
     private static func bool(_ key: String, _ domain: String, host: Bool = false) -> Bool? {
@@ -123,9 +134,9 @@ enum OtherSwitch {
         return CFPreferencesCopyValue(key as CFString, domain as CFString, kCFPreferencesCurrentUser, hostName) as? Bool
     }
 
-    private static func set(_ key: String, _ value: Bool, _ domain: String, host: Bool = false) {
+    private static func set(_ key: String, _ value: Bool, _ domain: String, host: Bool = false) -> Bool {
         let hostName = host ? kCFPreferencesCurrentHost : kCFPreferencesAnyHost
         CFPreferencesSetValue(key as CFString, value as CFBoolean, domain as CFString, kCFPreferencesCurrentUser, hostName)
-        CFPreferencesSynchronize(domain as CFString, kCFPreferencesCurrentUser, hostName)
+        return CFPreferencesSynchronize(domain as CFString, kCFPreferencesCurrentUser, hostName)
     }
 }

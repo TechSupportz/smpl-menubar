@@ -36,6 +36,8 @@ struct MenuExtra {
 
     /// Adds or removes the extra, then asks SystemUIServer again to confirm.
     func setShown(_ show: Bool) -> Bool {
+        // Without the lookup, "not loaded" can't be told from "can't ask".
+        guard Self.function("CoreMenuExtraGetMenuExtra", as: GetFn.self) != nil else { return false }
         if isShown == show { return true }
         if show {
             guard let add = Self.function("CoreMenuExtraAddMenuExtra", as: AddFn.self) else { return false }
