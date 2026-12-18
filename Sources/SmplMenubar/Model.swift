@@ -84,8 +84,8 @@ final class Model {
         for id in sections.keys where id != ownID {
             let section = section(of: id)
             if section == .hidden && isShowing || section == .buried && clickShown {
-                // A module's menus belong to Control Center.
-                owners.formUnion(ControlCenterModules.isModule(id) ? [Self.controlCenterID] : itemOwners[id] ?? [id])
+                // A module's menus belong to Control Center, or to whatever else draws it.
+                owners.formUnion(ControlCenterModules.isModule(id) ? [ControlCenterModules.menuOwner(of: id)] : itemOwners[id] ?? [id])
             }
         }
         return owners
@@ -116,7 +116,6 @@ final class Model {
 
     private let ownID = Bundle.main.bundleIdentifier ?? ""
     static let dividerName = "Divider"
-    private static let controlCenterID = "com.apple.controlcenter"
     /// App bundle ID → bundle IDs that own its menu bar items.
     private var itemOwners: [String: Set<String>] = [:]
     /// The switches from the last confirmed write.
@@ -131,13 +130,15 @@ final class Model {
         managed = Defaults.managed
         order = Defaults.order
         migrateDisabled()
+        OtherSwitch.startWeatherIfNeeded()
         refresh()
         watchAgents()
     }
 
-    /// The privacy indicator can't be revealed and hidden like an app, so it's only ever Visible or Disabled.
+    /// The privacy indicator can't be revealed and hidden like an app, and macOS pins Spotlight in
+    /// place, so they're only ever Visible or Disabled.
     static func canMove(_ id: String, to section: Section) -> Bool {
-        id != PrivacyIndicator.id || section == .visible || section == .disabled
+        (id != PrivacyIndicator.id && !ControlCenterModules.isPinned(id)) || section == .visible || section == .disabled
     }
 
     /// Hides everything that should be hidden, at launch or after `restoreForQuit` when the app stays open.

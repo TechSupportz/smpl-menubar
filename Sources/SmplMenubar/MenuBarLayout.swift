@@ -110,9 +110,11 @@ enum MenuBarLayout {
         return moved
     }
 
-    /// An app item's owner bundle ID, or a Control Center module's own key (`module:<name>`).
+    /// An app item's owner bundle ID, or a module's ID (`module:<name>`), which is also the key of
+    /// Control Center's own items.
     private static func owner(of key: String) -> String? {
         if ControlCenterModules.isModule(key) { return key }
+        if let module = ControlCenterModules.id(forLayoutKey: key) { return module }
         guard key.hasPrefix("status:"), let sep = key.range(of: "::") else { return nil }
         return String(key[key.index(key.startIndex, offsetBy: 7) ..< sep.lowerBound])
     }

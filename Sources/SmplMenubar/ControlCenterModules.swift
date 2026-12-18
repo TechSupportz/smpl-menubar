@@ -30,10 +30,41 @@ enum ControlCenterModules {
         "KeyboardBrightness": ("Keyboard Brightness", "light.max"),
         "UserSwitcher": ("Fast User Switching", "person.crop.circle"),
         "MusicRecognition": ("Music Recognition", "shazam.logo.fill"),
-        // Control Center has drawn Time Machine's item since macOS 26 (TimeMachine.menu is no longer
-        // loaded); its "Show in Menu Bar" switch is stored here like the others.
         "TimeMachine": ("Time Machine", "clock.arrow.circlepath"),
+        "Siri": ("Siri", "siri"),
+        "Spotlight": ("Spotlight", "magnifyingglass"),
+        "TextInput": ("Text Input", "keyboard"),
+        "Weather": ("Weather", "cloud.sun.fill"),
     ]
+
+    /// Listed with the modules, but switched somewhere else.
+    private static let others: [String: OtherSwitch] = [
+        "TimeMachine": .menuExtra(.timeMachine),
+        "Siri": .siri,
+        "Spotlight": .spotlight,
+        "TextInput": .textInput,
+        "Weather": .weather,
+    ]
+
+    private static func other(_ id: String) -> OtherSwitch? {
+        others[String(id.dropFirst(prefix.count))]
+    }
+
+    /// Who owns the menus a module opens.
+    static func menuOwner(of id: String) -> String {
+        other(id)?.ownerID ?? "com.apple.controlcenter"
+    }
+
+    /// The module a menu bar order key belongs to, for the items that aren't keyed `module:<name>`.
+    static func id(forLayoutKey key: String) -> String? {
+        others.first { $0.value.layoutKeyPrefix.map(key.hasPrefix) ?? false }.map { prefix + $0.key }
+    }
+
+    /// Modules macOS pins in place (Spotlight): they can only be Visible or taken out of the menu bar.
+    static func isPinned(_ id: String) -> Bool {
+        guard let other = other(id) else { return false }
+        return other.layoutKeyPrefix == nil
+    }
 
     static func isModule(_ id: String) -> Bool { id.hasPrefix(prefix) }
 
@@ -42,6 +73,10 @@ enum ControlCenterModules {
         CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
         var result: [String: Bool] = [:]
         for name in known.keys {
+            if let other = others[name] {
+                result[prefix + name] = other.isShown
+                continue
+            }
             guard let value = value(of: name) else { continue }
             result[prefix + name] = value & shownBit != 0
         }
@@ -56,9 +91,14 @@ enum ControlCenterModules {
         CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
         var saved = savedValues
         var wrote = false
+        var othersOK = true
         for (id, show) in changes {
             let name = String(id.dropFirst(prefix.count))
             guard known[name] != nil else { continue }
+            if let other = others[name] {
+                if !other.setShown(show) { othersOK = false }
+                continue
+            }
             let current = value(of: name)
             if current.map({ $0 & shownBit != 0 }) == show { continue }
             let new: Int
@@ -72,11 +112,11 @@ enum ControlCenterModules {
             wrote = true
         }
         savedValues = saved
-        guard wrote else { return true }
+        guard wrote else { return othersOK }
         guard CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost) else { return false }
         let now = read()
         // A module that can't be read back counts as not confirmed.
-        return changes.allSatisfy { id, show in now[id] == show }
+        return othersOK && changes.allSatisfy { id, show in now[id] == show }
     }
 
     /// A copy of a module's icon at menu size.
@@ -105,10 +145,14 @@ enum ControlCenterModules {
     static func tile(symbol: String) -> NSImage {
         let size = NSSize(width: 44, height: 44)
         return NSImage(size: size, flipped: false) { rect in
-            NSColor.systemGray.setFill()
             // Drawn relative to the rect, so a copy resized for a menu stays in proportion.
             let unit = rect.height / 44
-            NSBezierPath(roundedRect: rect.insetBy(dx: 2 * unit, dy: 2 * unit), xRadius: 10 * unit, yRadius: 10 * unit).fill()
+            let tile = NSBezierPath(roundedRect: rect.insetBy(dx: 2 * unit, dy: 2 * unit), xRadius: 10 * unit, yRadius: 10 * unit)
+            // Apple's darker greys with System Settings' soft top-to-bottom gradient; systemGray is
+            // too pale in dark mode for a white symbol.
+            NSGradient(starting: NSColor(srgbRed: 0x7C / 255, green: 0x7C / 255, blue: 0x80 / 255, alpha: 1),
+                       ending: NSColor(srgbRed: 0x63 / 255, green: 0x63 / 255, blue: 0x66 / 255, alpha: 1))?
+                .draw(in: tile, angle: -90)
             let config = NSImage.SymbolConfiguration(pointSize: 22 * unit, weight: .medium)
                 .applying(.init(paletteColors: [.white]))
             if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
