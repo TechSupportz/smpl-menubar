@@ -30,6 +30,9 @@ enum ControlCenterModules {
         "KeyboardBrightness": ("Keyboard Brightness", "light.max"),
         "UserSwitcher": ("Fast User Switching", "person.crop.circle"),
         "MusicRecognition": ("Music Recognition", "shazam.logo.fill"),
+        // Control Center has drawn Time Machine's item since macOS 26 (TimeMachine.menu is no longer
+        // loaded); its "Show in Menu Bar" switch is stored here like the others.
+        "TimeMachine": ("Time Machine", "clock.arrow.circlepath"),
     ]
 
     static func isModule(_ id: String) -> Bool { id.hasPrefix(prefix) }
@@ -99,7 +102,7 @@ enum ControlCenterModules {
     }
 
     /// A white symbol on a grey rounded square, like System Settings' Control Center icons.
-    private static func tile(symbol: String) -> NSImage {
+    static func tile(symbol: String) -> NSImage {
         let size = NSSize(width: 44, height: 44)
         return NSImage(size: size, flipped: false) { rect in
             NSColor.systemGray.setFill()

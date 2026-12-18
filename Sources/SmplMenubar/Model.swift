@@ -121,6 +121,10 @@ final class Model {
     private var itemOwners: [String: Set<String>] = [:]
     /// The switches from the last confirmed write.
     private var lastWritten: [String: Bool]?
+    @ObservationIgnored private var agentWatch: NSKeyValueObservation?
+    @ObservationIgnored private var unlockWatch: [NSObjectProtocol] = []
+    @ObservationIgnored private var agentPIDs: Set<pid_t> = []
+    @ObservationIgnored private var pendingIndicatorHide: DispatchWorkItem?
 
     init() {
         sections = Defaults.sections.compactMapValues(Section.init(rawValue:))
@@ -128,6 +132,68 @@ final class Model {
         order = Defaults.order
         migrateDisabled()
         refresh()
+        watchAgents()
+    }
+
+    /// The privacy indicator can't be revealed and hidden like an app, so it's only ever Visible or Disabled.
+    static func canMove(_ id: String, to section: Section) -> Bool {
+        id != PrivacyIndicator.id || section == .visible || section == .disabled
+    }
+
+    /// Hides everything that should be hidden, at launch or after `restoreForQuit` when the app stays open.
+    func hideAgain() {
+        apply()
+        hideIndicator(after: 1.5)
+    }
+
+    /// Switches the privacy indicator on, then off, which is what makes macOS drop it. Turning the
+    /// pill off brings up the white icon, so that goes first and gets a moment.
+    private func hideIndicator(after delay: TimeInterval) {
+        pendingIndicatorHide?.cancel()
+        guard PrivacyIndicator.isSupported, sections[PrivacyIndicator.id] == .disabled else { return }
+        let pillChanged = PrivacyIndicator.setPillAllowed(false)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.sections[PrivacyIndicator.id] == .disabled else { return }
+            self.cycle([PrivacyIndicator.id: true])
+        }
+        pendingIndicatorHide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (pillChanged ? max(delay, 1.5) : delay), execute: work)
+    }
+
+    /// Hides the privacy indicator again when MenuBarAgent or the agent that draws it restarts.
+    /// Workspace launch notifications skip background apps like these; `runningApplications` doesn't.
+    private func watchAgents() {
+        guard PrivacyIndicator.isSupported else { return }
+        agentPIDs = Self.currentAgentPIDs()
+        agentWatch = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let now = Self.currentAgentPIDs()
+                    let restarted = !now.isSubset(of: self.agentPIDs)
+                    self.agentPIDs = now
+                    if restarted { self.hideIndicator(after: 1.5) }
+                }
+            }
+        }
+        // Locking the screen or sleeping brings the indicator back without restarting either agent.
+        let hide: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.hideIndicator(after: 2) }
+        }
+        unlockWatch = [
+            DistributedNotificationCenter.default().addObserver(
+                forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: hide),
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main, using: hide),
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main, using: hide),
+        ]
+    }
+
+    private static func currentAgentPIDs() -> Set<pid_t> {
+        Set([menuBarAgentID, PrivacyIndicator.id]
+            .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+            .map(\.processIdentifier))
     }
 
     /// The first version filed apps already switched off in System Settings under Always Hidden
@@ -156,16 +222,19 @@ final class Model {
 
     func apps(in section: Section) -> [MenuApp] {
         let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        return apps.enumerated()
+        let listed = apps.enumerated()
             .filter { self.section(of: $0.element) == section }
             .sorted { (rank[$0.element.id] ?? .max, $0.offset) < (rank[$1.element.id] ?? .max, $1.offset) }
             .map(\.element)
+        // The privacy indicator heads Disabled, where it's easy to find and drag back.
+        guard section == .disabled, let i = listed.firstIndex(where: { $0.id == PrivacyIndicator.id }) else { return listed }
+        return [listed[i]] + listed.enumerated().filter { $0.offset != i }.map(\.element)
     }
 
     /// Moves an app into a section, placed before `target` (an app in that section) or at its end.
     func move(_ id: String, to section: Section, before target: String? = nil) {
         // Only rows listed here; drops can also carry plain text from other apps.
-        guard id != target, apps.contains(where: { $0.id == id }) else { return }
+        guard id != target, Self.canMove(id, to: section), apps.contains(where: { $0.id == id }) else { return }
         // A system item has no use in Disabled: it's simply taken out of the menu bar.
         if section == .disabled, ControlCenterModules.isModule(id) { return removeModule(id) }
         let oldSection = self.section(of: id)
@@ -198,7 +267,13 @@ final class Model {
             guard let self else { return }
             // A reorder leaves every switch as it was. Reseating first keeps apply() from placing
             // the items itself and hiding which ones moved.
-            if reseat { self.reseat(section) } else { self.apply() }
+            if reseat {
+                self.reseat(section)
+            } else if id == PrivacyIndicator.id, section == .disabled {
+                self.hideIndicator(after: 0)
+            } else {
+                self.apply()
+            }
             if self.isDragging {
                 self.needsRefreshAfterDrag = true
             } else {
@@ -315,6 +390,8 @@ final class Model {
             lastWritten = nil
             apply()
         } else {
+            // This switches the privacy indicator too, so the restart needn't.
+            pendingIndicatorHide?.cancel()
             cycle(flipped)
         }
     }
@@ -365,7 +442,18 @@ final class Model {
         var seen = Set<String>()
         var listed: [MenuApp] = []
         var elsewhere = Set<String>()
-        for entry in entries where entry.bundleID != ownID && seen.insert(entry.bundleID).inserted {
+        let indicator = PrivacyIndicator.id
+        if PrivacyIndicator.isSupported {
+            // Listed without an entry too: macOS never makes one for it.
+            if sections[indicator] != .disabled, !managed.contains(indicator),
+               entries.contains(where: { $0.bundleID == indicator && !$0.isAllowed }) {
+                elsewhere.insert(indicator)
+            }
+            if running.contains(indicator) || sections[indicator] == .disabled {
+                listed.append(makeApp(indicator))
+            }
+        }
+        for entry in entries where entry.bundleID != ownID && entry.bundleID != indicator && seen.insert(entry.bundleID).inserted {
             let section = sections[entry.bundleID] ?? .visible
             if section == .visible, !entry.isAllowed, !managed.contains(entry.bundleID) {
                 elsewhere.insert(entry.bundleID)
@@ -416,12 +504,17 @@ final class Model {
     }
 
     /// On quit, switches back on every app this app switched off, except Disabled ones, which stay
-    /// off like a System Settings switch. `managed` is kept, so the next launch hides them again,
+    /// off like a System Settings switch. The privacy indicator comes back even so: System Settings
+    /// has no switch for it, so without this app there'd be no way to. `managed` is kept, so the next launch hides them again,
     /// and a crash before this leaves enough to recover.
     /// Returns false if that couldn't be confirmed.
     @discardableResult
     func restoreForQuit() -> Bool {
-        let changes = Dictionary(uniqueKeysWithValues: managed.filter { sections[$0] != .disabled }.map { ($0, true) })
+        let changes = Dictionary(uniqueKeysWithValues: managed
+            .filter { sections[$0] != .disabled || $0 == PrivacyIndicator.id }
+            .map { ($0, true) })
+        pendingIndicatorHide?.cancel()
+        PrivacyIndicator.setPillAllowed(true)
         let ok = Self.setSwitches(changes)
         accessError = !ok
         // So apply() hides them again if the app stays open after all (a failed update).
@@ -460,6 +553,7 @@ final class Model {
         // Only after a confirmed write: switched off → ours; restored in Visible → no longer ours.
         guard ok else { return }
         lastWritten = changes
+        if let allowed = changes[PrivacyIndicator.id] { PrivacyIndicator.setPillAllowed(allowed) }
         var updated = managed
         for (id, allowed) in changes {
             if !allowed {
@@ -477,7 +571,8 @@ final class Model {
 
     private func makeApp(_ id: String) -> MenuApp {
         if let cached = appCache[id] { return cached }
-        let app = ControlCenterModules.isModule(id) ? ControlCenterModules.makeApp(id) : Self.lookUpApp(id)
+        let app = id == PrivacyIndicator.id ? PrivacyIndicator.makeApp()
+            : ControlCenterModules.isModule(id) ? ControlCenterModules.makeApp(id) : Self.lookUpApp(id)
         appCache[id] = app
         return app
     }

@@ -143,7 +143,13 @@ private struct SectionCard: View {
     @State private var scrollPosition = ScrollPosition(edge: .top)
 
     private var highlight: SectionHighlight {
-        if drag.target?.section == section {
+        if drag.rejectedSection == section {
+            return .rejected
+        }
+        if drag.isDisallowed(section) {
+            return .unavailable
+        }
+        if drag.target?.section == section, !drag.isRejected {
             return drag.willRemove ? .destructive : .accent
         }
         return .none
@@ -153,14 +159,24 @@ private struct SectionCard: View {
         let apps = model.apps(in: section)
         let entries = makeEntries(from: apps)
         let isAnyDragActive = drag.app != nil
+        let isDisallowed = drag.isDisallowed(section)
+        let isRejected = drag.rejectedSection == section
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(section.title).font(.title3.weight(.semibold))
-                    Text(section.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    // Keep the resting subtitle in layout so switching to the drag hint never shifts the list.
+                    ZStack(alignment: .topLeading) {
+                        Text(section.subtitle)
+                            .opacity(isDisallowed ? 0 : 1)
+                            .accessibilityHidden(isDisallowed)
+                        Text("Can’t drop here")
+                            .opacity(isDisallowed ? 1 : 0)
+                            .accessibilityHidden(!isDisallowed)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: section.symbol)
@@ -168,6 +184,9 @@ private struct SectionCard: View {
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 4)
+            .opacity(isRejected ? 0.75 : (isDisallowed ? 0.45 : 1))
+            .animation(.easeOut(duration: 0.14), value: isDisallowed)
+            .animation(.easeOut(duration: 0.14), value: isRejected)
             .contentShape(.rect)
             .gesture(WindowDragGesture())
 
@@ -186,7 +205,7 @@ private struct SectionCard: View {
                                 isAnyDragActive: isAnyDragActive
                             )
                         case .placeholder:
-                            PlaceholderSlot(height: drag.rowHeight)
+                            PlaceholderSlot(height: drag.rowHeight, isMuted: drag.isRejected)
                                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(DragState.spaceName)) } action: { rect in
                                     if let target = drag.target, target.section == section {
                                         drag.placeholderFrame = (target, rect)
@@ -216,6 +235,21 @@ private struct SectionCard: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(DragState.spaceName)) } action: { rect in
                 drag.scrollViewFrames[section] = rect
             }
+            .opacity(isRejected ? 0.28 : (isDisallowed ? 0.42 : 1))
+            .overlay(alignment: .top) {
+                if isRejected {
+                    DisallowedDropNotice(section: section)
+                        .padding(.top, 2)
+                        .allowsHitTesting(false)
+                        .transition(
+                            drag.reduceMotion
+                                ? .opacity
+                                : .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
+                        )
+                }
+            }
+            .animation(.easeOut(duration: 0.14), value: isDisallowed)
+            .animation(.easeOut(duration: 0.14), value: isRejected)
             .frame(maxHeight: .infinity)
         }
         .padding(14)
@@ -258,13 +292,59 @@ private struct SectionCard: View {
 
 private struct PlaceholderSlot: View {
     let height: CGFloat
+    var isMuted = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         shape
-            .fill(Color.accentColor.opacity(0.10))
-            .overlay(shape.strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1))
+            .fill(isMuted ? Color.primary.opacity(0.04) : Color.accentColor.opacity(0.10))
+            .overlay {
+                shape.strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1)
+                    .opacity(isMuted ? 0 : 1)
+            }
+            .overlay {
+                shape.strokeBorder(
+                    Color.secondary.opacity(0.35),
+                    style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                )
+                .opacity(isMuted ? 1 : 0)
+            }
             .frame(height: height)
+            .animation(.easeOut(duration: 0.14), value: isMuted)
+    }
+}
+
+private struct DisallowedDropNotice: View {
+    let section: Section
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        HStack(spacing: 8) {
+            Image(systemName: "nosign")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Can’t be \(section.title)")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.primary)
+                Text("Only Visible or Disabled")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: shape)
+        .overlay {
+            shape.strokeBorder(
+                Color.secondary.opacity(0.35),
+                style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+            )
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -291,6 +371,8 @@ private struct DraggableRow: View {
                 drag.rowHeight = rect.height
             }
         }
+        .help(app.id == PrivacyIndicator.id
+            ? "Shows when apps use System & App Protection Override. It can only be Visible or Disabled." : "")
         .padding(.vertical, isDraggedSource ? 0 : DragState.rowVerticalPadding)
         .frame(height: isDraggedSource ? 0 : nil)
         .opacity(isDraggedSource ? 0 : 1)
@@ -330,6 +412,7 @@ private struct FloatingDragCard: View {
         if let app = drag.app {
             let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             let chromeOpacity: Double = (drag.isLifted || drag.willRemove) ? 1 : 0
+            let isRejected = drag.isRejected
             HStack(spacing: 10) {
                 Image(nsImage: app.icon)
                     .resizable()
@@ -347,30 +430,68 @@ private struct FloatingDragCard: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
+            .opacity(isRejected ? 0.65 : 1)
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .frame(width: drag.cardSize.width, height: drag.cardSize.height)
             .background(Color(nsColor: .controlBackgroundColor).opacity(chromeOpacity), in: shape)
-            .overlay(
+            .overlay {
                 shape.strokeBorder(
                     drag.willRemove ? Color.red.opacity(0.6) : Color.primary.opacity(0.14 * chromeOpacity),
                     lineWidth: 1
                 )
-            )
+                .opacity(isRejected ? 0 : 1)
+            }
+            .overlay {
+                shape.strokeBorder(
+                    Color.secondary.opacity(0.75 * chromeOpacity),
+                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
+                )
+                .opacity(isRejected ? 1 : 0)
+            }
             .animation(.easeOut(duration: 0.14), value: drag.willRemove)
+            .animation(.easeOut(duration: 0.14), value: isRejected)
             .shadow(
                 color: .black.opacity(drag.isLifted ? 0.18 : 0),
                 radius: drag.isLifted ? 12 : 0,
                 x: 0,
                 y: drag.isLifted ? 6 : 0
             )
-            .scaleEffect(drag.isRemoving ? 0.86 : (drag.isLifted ? 1.02 : 1.0))
+            .scaleEffect(drag.isRemoving ? 0.86 : (drag.isLifted ? (isRejected && !drag.reduceMotion ? 1.0 : 1.02) : 1.0))
             .opacity(drag.isRemoving ? 0 : 1)
+            .overlay(alignment: .top) {
+                if isRejected {
+                    let pillShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    HStack(spacing: 5) {
+                        Image(systemName: "nosign")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text("Only Visible or Disabled")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Color(nsColor: .controlBackgroundColor), in: pillShape)
+                    .overlay(pillShape.strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 4)
+                    .fixedSize()
+                    .offset(y: drag.cardSize.height + 6)
+                    .transition(
+                        drag.reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .scale(scale: 0.94, anchor: .top))
+                    )
+                }
+            }
+            .animation(.easeOut(duration: 0.14), value: isRejected)
             .position(
                 x: drag.cardOrigin.x + drag.cardSize.width / 2,
                 y: drag.cardOrigin.y + drag.cardSize.height / 2
             )
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 }
@@ -395,13 +516,23 @@ private final class DragState {
     var app: MenuApp?
     var target: Target?
     var willRemove = false
+    /// Set when the pointer is over a section that can't accept the dragged item (e.g. Privacy Indicator over Hidden or Buried).
+    var rejectedSection: Section?
     var cardOrigin: CGPoint = .zero
     var cardSize: CGSize = CGSize(width: 200, height: 34)
     var isLifted = false
     var isRemoving = false
+    var reduceMotion = false
+
+    var isRejected: Bool { rejectedSection != nil }
+
+    /// Whether a column cannot accept the active drag; synced with lift so unavailable hints enter and exit smoothly.
+    func isDisallowed(_ section: Section) -> Bool {
+        guard let app, isLifted || rejectedSection != nil else { return false }
+        return !Model.canMove(app.id, to: section)
+    }
 
     @ObservationIgnored var rowHeight: CGFloat = 34
-    @ObservationIgnored var reduceMotion = false
     @ObservationIgnored var sectionFrames: [Section: CGRect] = [:]
     @ObservationIgnored var scrollViewFrames: [Section: CGRect] = [:]
     @ObservationIgnored var listFrames: [Section: CGRect] = [:]
@@ -448,10 +579,10 @@ private final class DragState {
             begin(app: app, section: section, value: value, model: model)
         }
         guard self.app?.id == app.id, !isSettling else { return }
-        if cursorActive { NSCursor.closedHand.set() }
         lastPointer = value.location
         cardOrigin = CGPoint(x: value.location.x - grabOffset.x, y: value.location.y - grabOffset.y)
         updateTarget(pointer: value.location, model: model)
+        updateActiveCursor()
     }
 
     func handleEnded(value: DragGesture.Value, model: Model) {
@@ -539,6 +670,7 @@ private final class DragState {
             self.origin = startTarget
             self.target = startTarget
             self.willRemove = false
+            self.rejectedSection = nil
             self.isSettling = false
             self.isRemoving = false
             self.isLifted = false
@@ -551,6 +683,9 @@ private final class DragState {
         setClosedHandCursor()
         installKeyMonitor(model: model)
         startAutoScroll(model: model)
+        if Section.allCases.contains(where: { !Model.canMove(app.id, to: $0) }) {
+            announce("Dragging \(app.name). Only Visible or Disabled.")
+        }
 
         // Defer one turn so the card renders at rest first, then springs up smoothly.
         DispatchQueue.main.async { [weak self] in
@@ -597,6 +732,7 @@ private final class DragState {
             return
         }
 
+        let wasRejected = rejectedSection != nil
         let landing = target ?? origin
         let commit: (() -> Void)?
         if landing == origin {
@@ -608,6 +744,9 @@ private final class DragState {
                 model.move(draggedApp.id, to: landing.section, before: beforeID)
             }
         }
+        if wasRejected {
+            announce("Returned to \(origin.section.title).")
+        }
         settle(to: landing, commit: commit, model: model)
     }
 
@@ -616,10 +755,11 @@ private final class DragState {
         let currentSession = sessionID
         pendingCommit = commit
 
-        if target != landing || willRemove {
+        if target != landing || willRemove || rejectedSection != nil {
             withAnimation(reorderAnimation) {
                 target = landing
                 willRemove = false
+                rejectedSection = nil
             }
         }
 
@@ -654,6 +794,7 @@ private final class DragState {
         origin = nil
         target = nil
         willRemove = false
+        rejectedSection = nil
         isSettling = false
         isLifted = false
         isRemoving = false
@@ -673,35 +814,64 @@ private final class DragState {
         let matchedSection = hitSection(at: pointer, isModule: isModule)
         let nextTarget: Target?
         let nextWillRemove: Bool
+        let nextRejectedSection: Section?
 
         if let section = matchedSection {
-            if isModule, section == .disabled {
+            if !Model.canMove(draggedApp.id, to: section) {
+                // The privacy indicator returns to its origin slot when released over Hidden or Buried.
+                nextTarget = origin
+                nextWillRemove = false
+                nextRejectedSection = section
+            } else if isModule, section == .disabled {
                 // Dropping a system item in Disabled removes it from the menu bar.
                 nextTarget = Target(section: .disabled, index: 0)
                 nextWillRemove = true
+                nextRejectedSection = nil
             } else {
-                let index = targetIndex(in: section, cardMidY: cardMidY, draggedID: draggedApp.id, model: model)
+                let index = pinnedIndex(
+                    targetIndex(in: section, cardMidY: cardMidY, draggedID: draggedApp.id, model: model),
+                    in: section, draggedID: draggedApp.id, model: model)
                 nextTarget = Target(section: section, index: index)
                 nextWillRemove = false
+                nextRejectedSection = nil
             }
         } else if isModule {
             nextTarget = nil
             nextWillRemove = true
+            nextRejectedSection = nil
         } else {
             // Regular apps snap back to their starting slot when dragged well outside the columns.
             nextTarget = origin
             nextWillRemove = false
+            nextRejectedSection = nil
         }
 
-        guard nextTarget != target || nextWillRemove != willRemove else { return }
+        guard nextTarget != target || nextWillRemove != willRemove || nextRejectedSection != rejectedSection else { return }
 
-        let crossedSection = nextTarget?.section != target?.section || nextWillRemove != willRemove
+        let wasRejected = rejectedSection != nil
+        let isNowRejected = nextRejectedSection != nil
+        let enteredNewRejectedSection = nextRejectedSection != nil && nextRejectedSection != rejectedSection
+        let crossedAllowedSection = !isNowRejected && (
+            nextTarget?.section != target?.section
+                || nextWillRemove != willRemove
+                || (wasRejected && matchedSection != nil)
+        )
+
         withAnimation(reorderAnimation) {
             target = nextTarget
             willRemove = nextWillRemove
+            rejectedSection = nextRejectedSection
         }
-        if crossedSection {
+        if crossedAllowedSection {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        } else if !wasRejected && isNowRejected {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        }
+        if wasRejected != isNowRejected {
+            updateActiveCursor()
+        }
+        if let rejected = nextRejectedSection, enteredNewRejectedSection {
+            announce("Can’t be \(rejected.title). Only Visible or Disabled.")
         }
     }
 
@@ -725,6 +895,14 @@ private final class DragState {
             let bx = sectionFrames[b]?.midX ?? .greatestFiniteMagnitude
             return abs(point.x - ax) < abs(point.x - bx)
         }
+    }
+
+    /// The privacy indicator always heads Disabled, so it lands at the top there and nothing lands above it.
+    private func pinnedIndex(_ index: Int, in section: Section, draggedID: String, model: Model) -> Int {
+        guard section == .disabled else { return index }
+        if draggedID == PrivacyIndicator.id { return 0 }
+        let others = model.apps(in: section).filter { $0.id != draggedID }
+        return others.first?.id == PrivacyIndicator.id ? max(index, 1) : index
     }
 
     private func targetIndex(in section: Section, cardMidY: CGFloat, draggedID: String, model: Model) -> Int {
@@ -857,10 +1035,28 @@ private final class DragState {
         NSCursor.closedHand.set()
     }
 
+    private func updateActiveCursor() {
+        guard cursorActive else { return }
+        (isRejected ? NSCursor.operationNotAllowed : NSCursor.closedHand).set()
+    }
+
     private func restoreCursorIfNeeded() {
         guard cursorActive else { return }
         cursorActive = false
         NSCursor.arrow.set()
+    }
+
+    private func announce(_ message: String) {
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+        let element: Any = NSApp.mainWindow ?? (NSApp as Any)
+        NSAccessibility.post(
+            element: element,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ]
+        )
     }
 
     private func stopActiveTracking() {
@@ -964,30 +1160,49 @@ private struct UpdateBanner: View {
 }
 
 private enum SectionHighlight: Equatable {
-    case none, accent, destructive
+    case none, accent, destructive, unavailable, rejected
 }
 
 private extension View {
     /// A System Settings–style group: a slightly raised fill with a hairline edge.
     func groupBox(highlight: SectionHighlight = .none) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let isDashed = highlight == .unavailable || highlight == .rejected
         let fill: Color = switch highlight {
         case .none: Color(nsColor: .quaternarySystemFill)
         case .accent: Color.accentColor.opacity(0.07)
         case .destructive: Color.red.opacity(0.08)
+        case .unavailable: Color(nsColor: .quaternarySystemFill).opacity(0.45)
+        case .rejected: Color.primary.opacity(0.05)
         }
-        let stroke: Color = switch highlight {
+        let solidStroke: Color = switch highlight {
         case .none: Color(nsColor: .separatorColor)
         case .accent: Color.accentColor.opacity(0.7)
         case .destructive: Color.red.opacity(0.6)
+        case .unavailable, .rejected: .clear
         }
+        let dashedStroke: Color = switch highlight {
+        case .unavailable: Color(nsColor: .separatorColor)
+        case .rejected: Color.secondary.opacity(0.7)
+        case .none, .accent, .destructive: .clear
+        }
+        let dashedLineWidth: CGFloat = highlight == .rejected ? 1.5 : 1
         return background {
             shape.fill(fill)
                 .animation(.easeOut(duration: 0.14), value: highlight)
         }
         .overlay {
-            shape.strokeBorder(stroke)
+            shape.strokeBorder(solidStroke)
+                .opacity(isDashed ? 0 : 1)
                 .animation(.easeOut(duration: 0.14), value: highlight)
+        }
+        .overlay {
+            shape.strokeBorder(
+                dashedStroke,
+                style: StrokeStyle(lineWidth: dashedLineWidth, dash: [6, 4])
+            )
+            .opacity(isDashed ? 1 : 0)
+            .animation(.easeOut(duration: 0.14), value: highlight)
         }
     }
 }

@@ -5,7 +5,8 @@ import Foundation
 /// Control Center keeps them in its group container as `trackedApplications`: a binary plist
 /// array that alternates a key (`{bundle: {_0: id}}`) and a value (`{isAllowed, location, …}`).
 /// Writes go through cfprefsd, so Control Center and MenuBarAgent see them immediately.
-/// Only `isAllowed` is ever changed; everything else is written back exactly as read.
+/// Only `isAllowed` is ever changed; everything else is written back exactly as read. The one entry
+/// ever added is the privacy indicator's, which macOS leaves out (`PrivacyIndicator`).
 @MainActor
 enum ControlCenterList {
     struct Entry {
@@ -37,7 +38,7 @@ enum ControlCenterList {
         for _ in 0 ..< 2 {
             guard writeOnce(changes) else { return false }
             if let entries = read(), changes.allSatisfy({ id, want in
-                entries.first { $0.bundleID == id }.map { $0.isAllowed == want } ?? true
+                entries.first { $0.bundleID == id }.map { $0.isAllowed == want } ?? (id != PrivacyIndicator.id)
             }) { return true }
         }
         return false
@@ -52,6 +53,13 @@ enum ControlCenterList {
                   value["isAllowed"] as? Bool != want else { continue }
             value["isAllowed"] = want
             raw[i + 1] = value
+            changed = true
+        }
+        let indicator = PrivacyIndicator.id
+        if let want = changes[indicator],
+           !stride(from: 0, to: raw.count, by: 2).contains(where: { bundleID(raw[$0]) == indicator }) {
+            let key: [String: Any] = ["bundle": ["_0": indicator]]
+            raw += [key, ["isAllowed": want, "location": key, "menuItemLocations": [key]] as [String: Any]]
             changed = true
         }
         guard changed else { return true }

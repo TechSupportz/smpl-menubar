@@ -15,6 +15,8 @@ smpl.menubar adds a small dot to your menu bar. Everything left of it is tucked 
 - **Buried** apps only show up when you click the dot. Click it again to put them back, or move away: they go a couple of seconds after you leave the menu bar and close their menus. Change how long they stay with **Hide items after** in Arrange.
 - **Disabled** apps never show up.
 
+On macOS 27.3 and later, Arrange also lists the **Privacy Indicator**, which shows when apps use System & App Protection Override. It can only be Visible or Disabled. Disabling it hides the indicator, not the access those apps have, and quitting smpl.menubar brings it back.
+
 To sort your apps, open smpl.menubar again from Spotlight or right-click the dot and choose **Arrange…**, then drag apps between the four sections.
 
 Under the hood it uses the same switch as **System Settings → Menu Bar**, so hidden apps really are hidden rather than pushed off-screen. Quitting smpl.menubar brings every app back.

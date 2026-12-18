@@ -10,19 +10,20 @@ Use these words in code, comments and commit messages.
 - **Sections**, most to least visible: **Visible**, **Hidden** (revealed by resting the pointer on the bar), **Buried** (revealed by clicking the dot), **Disabled** (never shown). Buried's stored raw value is `alwaysHidden`; keep it so saved arrangements carry over.
 - **Arrange** is the window where items are dragged between sections. Top to bottom in a column is right to left in the bar, starting from the clock (Visible), the dot (Hidden) or the divider (Buried).
 - **Modules** are Control Center's own items (Wi‑Fi, Sound, Focus), keyed `module:<name>`; UI copy calls them **system items**. They have no Disabled state: dropping one there takes it out of the menu bar and back to Add System Item.
+- **The privacy indicator** (`PrivacyIndicator`) is macOS 27.3's pill or icon for apps using System & App Protection Override. It can only be Visible or Disabled.
 - **Managed** items are the apps and modules this app switched off. Apps the user switched off in System Settings are left alone until dragged out of Disabled, which hands them to this app.
 
 ## System state this app writes
 
 None of this is public API, and all of it needs Full Disk Access. Each store's doc comment has the details; these rules bind every change:
 
-- **App switches** (`ControlCenterList`): change only `isAllowed`, write back everything else exactly as read, and refuse a write that doesn't decode to the same number of entries. The first backup in `~/Library/Application Support/smpl-menubar` is never overwritten; the Disabled migration reads it.
+- **App switches** (`ControlCenterList`): change only `isAllowed`, write back everything else exactly as read, add no entry except the privacy indicator's, and refuse a write that doesn't decode to the same number of entries. The first backup in `~/Library/Application Support/smpl-menubar` is never overwritten; the Disabled migration reads it.
 - **Module switches** (`ControlCenterModules`): stored per host, so read and write with `kCFPreferencesCurrentHost`. Save a module's own shown value before hiding it, so showing it again restores it.
 - **Menu bar order** (`MenuBarLayout`): items only take a new position when they reappear, so positions are written before a reveal, and a reorder hides and shows the items already on screen that moved (`Model.reseat`).
 - **Owner IDs**: switches are keyed by the app's bundle ID, but menu bar items can belong to a helper. Layout keys, running checks and open-menu checks resolve through `Model.itemOwners`, and module menus belong to `com.apple.controlcenter`.
 - **Writes are expensive.** Each switch flip makes MenuBarAgent rebuild the affected items, which drops frames across the whole system. Write only when what's on screen changes (`Model.setShown`) or to retry a failed write (`writePending`); keep timers and refreshes read-only otherwise.
 - Writes are read back to confirm. App switches and the layout left of the dot also retry once against a fresh copy if another writer replaced the list mid-write.
-- Anything about to be switched off is marked managed before the write, so a write that only partly lands is still undone at quit. Quitting switches every managed item back on except Disabled ones, and keeps `managed` so the next launch hides them again.
+- Anything about to be switched off is marked managed before the write, so a write that only partly lands is still undone at quit. Quitting switches every managed item back on except Disabled ones (the privacy indicator comes back even then, as System Settings has no switch for it), and keeps `managed` so the next launch hides them again.
 
 ## Build and verify
 

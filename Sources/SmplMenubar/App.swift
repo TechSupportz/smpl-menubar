@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         divider.isVisible = false
         updateIcon()
 
-        model.apply()
+        model.hideAgain()
 
         Updater.shared.isIdle = { [weak self] in
             guard let self else { return false }
@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         Updater.shared.canQuit = { [model] in !model.isDragging && NSApp.modalWindow == nil }
         Updater.shared.restoreItems = { [model] in model.restoreForQuit() }
-        Updater.shared.hideItems = { [model] in model.apply() }
+        Updater.shared.hideItems = { [model] in model.hideAgain() }
         // Picks up Full Disk Access as soon as it's granted, and apps that start later.
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
