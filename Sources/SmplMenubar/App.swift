@@ -4,7 +4,7 @@ import SwiftUI
 
 @main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -252,22 +252,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Arrange…", action: #selector(openArrange), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Refresh Menu Bar", action: #selector(resync), keyEquivalent: "r").target = self
-        let login = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
-        login.target = self
-        login.state = LoginItem.isOn ? .on : LoginItem.needsApproval ? .mixed : .off
-        let updater = Updater.shared
-        let automatic = menu.addItem(withTitle: "Update Automatically", action: #selector(toggleAutomatic), keyEquivalent: "")
-        automatic.target = self
-        automatic.state = updater.isAutomatic ? .on : .off
+        addSettingItems(to: menu)
         menu.addItem(.separator())
-        let update = menu.addItem(withTitle: updater.isInstalling ? "Updating…"
-                                      : updater.available.map { "Update to \($0.version)…" } ?? "Check for Updates…",
-                                  action: updater.isInstalling ? nil : #selector(self.update), keyEquivalent: "")
-        update.target = self
+        addUpdateItem(to: menu)
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
         statusItem.menu = nil
+    }
+
+    /// Launch at Login and Update Automatically, shared by the dot's menu and the app menu.
+    private func addSettingItems(to menu: NSMenu) {
+        let login = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
+        login.target = self
+        login.state = LoginItem.isOn ? .on : LoginItem.needsApproval ? .mixed : .off
+        let automatic = menu.addItem(withTitle: "Update Automatically", action: #selector(toggleAutomatic), keyEquivalent: "")
+        automatic.target = self
+        automatic.state = Updater.shared.isAutomatic ? .on : .off
+    }
+
+    /// Check for Updates, or the version waiting to install.
+    private func addUpdateItem(to menu: NSMenu) {
+        let updater = Updater.shared
+        menu.addItem(withTitle: updater.isInstalling ? "Updating…"
+                         : updater.available.map { "Update to \($0.version)…" } ?? "Check for Updates…",
+                     action: updater.isInstalling ? nil : #selector(update), keyEquivalent: "").target = self
     }
 
     @objc private func resync() {
@@ -310,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         // A Dock icon and app menu while Arrange is open, like a regular app.
         if NSApp.activationPolicy() != .regular {
-            NSApp.mainMenu = Self.mainMenu()
+            NSApp.mainMenu = mainMenu()
             NSApp.setActivationPolicy(.regular)
         }
         NSApp.activate()
@@ -328,16 +337,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(.accessory)
     }
 
-    private static func mainMenu() -> NSMenu {
+    /// The menus shown while Arrange is open. The app menu is rebuilt each time it opens, so its
+    /// update item and checkmarks are current.
+    private func mainMenu() -> NSMenu {
         let main = NSMenu()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Quit smpl.menubar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.delegate = self
+        // Filled now too: shortcuts like ⌘Q only work for items that exist.
+        menuNeedsUpdate(appMenu)
         main.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = appMenu
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         main.addItem(withTitle: "Window", action: nil, keyEquivalent: "").submenu = windowMenu
         NSApp.windowsMenu = windowMenu
+        let helpMenu = NSMenu(title: "Help")
+        helpMenu.addItem(withTitle: "smpl.menubar on GitHub", action: #selector(openGitHub), keyEquivalent: "").target = self
+        main.addItem(withTitle: "Help", action: nil, keyEquivalent: "").submenu = helpMenu
+        NSApp.helpMenu = helpMenu
         return main
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.addItem(withTitle: "About smpl.menubar", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        addUpdateItem(to: menu)
+        menu.addItem(.separator())
+        addSettingItems(to: menu)
+        menu.addItem(withTitle: "Refresh Menu Bar", action: #selector(resync), keyEquivalent: "r").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Hide smpl.menubar", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        menu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit smpl.menubar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc private func openGitHub() {
+        NSWorkspace.shared.open(URL(string: "https://github.com/TechSupportz/smpl-menubar")!)
     }
 }
