@@ -48,6 +48,8 @@ final class Model {
     /// and are left alone until dragged somewhere else.
     private var offElsewhere: Set<String> = []
     private(set) var accessError = false
+    /// Accessibility lets hover skip Live Activities (`LiveActivities`); everything else works without it.
+    private(set) var hasAccessibility = AXIsProcessTrusted()
     /// A switch write failed and the state it wanted isn't on screen yet. Only a successful
     /// write clears it; reading the list fine (which clears `accessError`) doesn't.
     private(set) var writePending = false
@@ -459,6 +461,8 @@ final class Model {
 
     /// Re-reads the list and shows the apps that currently have menu bar items.
     func refresh() {
+        let trusted = AXIsProcessTrusted()
+        if hasAccessibility != trusted { hasAccessibility = trusted }
         guard let entries = ControlCenterList.read() else {
             accessError = true
             return

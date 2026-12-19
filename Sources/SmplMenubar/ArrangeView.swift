@@ -42,6 +42,9 @@ struct ArrangeView: View {
             if model.accessError {
                 AccessBanner()
                     .transition(.move(edge: .top).combined(with: .opacity))
+            } else if !model.hasAccessibility {
+                AccessibilityBanner()
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             if let release = Updater.shared.available {
@@ -62,6 +65,7 @@ struct ArrangeView: View {
                 .gesture(WindowDragGesture())
         }
         .animation(.smooth(duration: 0.3), value: model.accessError)
+        .animation(.smooth(duration: 0.3), value: model.hasAccessibility)
         .animation(.smooth(duration: 0.3), value: Updater.shared.available?.version)
     }
 }
@@ -1124,9 +1128,27 @@ private struct AccessBanner: View {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
             }
             .buttonStyle(.borderedProminent)
+            .tint(.orange)
         }
         .padding(14)
-        .groupBox()
+        .groupBox(highlight: .warning)
+    }
+}
+
+/// Shown after Full Disk Access, so only one permission is asked for at a time.
+private struct AccessibilityBanner: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Allow Accessibility to keep Live Activities in place while you hover over them.")
+            Spacer(minLength: 12)
+            Button("Open Settings") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+        }
+        .padding(14)
+        .groupBox(highlight: .warning)
     }
 }
 
@@ -1162,7 +1184,7 @@ private struct UpdateBanner: View {
 }
 
 private enum SectionHighlight: Equatable {
-    case none, accent, destructive, unavailable, rejected
+    case none, accent, warning, destructive, unavailable, rejected
 }
 
 private extension View {
@@ -1173,6 +1195,7 @@ private extension View {
         let fill: Color = switch highlight {
         case .none: Color(nsColor: .quaternarySystemFill)
         case .accent: Color.accentColor.opacity(0.07)
+        case .warning: Color.orange.opacity(0.08)
         case .destructive: Color.red.opacity(0.08)
         case .unavailable: Color(nsColor: .quaternarySystemFill).opacity(0.45)
         case .rejected: Color.primary.opacity(0.05)
@@ -1180,13 +1203,14 @@ private extension View {
         let solidStroke: Color = switch highlight {
         case .none: Color(nsColor: .separatorColor)
         case .accent: Color.accentColor.opacity(0.7)
+        case .warning: Color.orange.opacity(0.6)
         case .destructive: Color.red.opacity(0.6)
         case .unavailable, .rejected: .clear
         }
         let dashedStroke: Color = switch highlight {
         case .unavailable: Color(nsColor: .separatorColor)
         case .rejected: Color.secondary.opacity(0.7)
-        case .none, .accent, .destructive: .clear
+        case .none, .accent, .warning, .destructive: .clear
         }
         let dashedLineWidth: CGFloat = highlight == .rejected ? 1.5 : 1
         return background {

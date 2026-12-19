@@ -25,6 +25,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var enteredBarAt: Date?
     /// Set by click-to-hide, so hover doesn't reveal again until the pointer has left the bar.
     private var hoverSuppressed = false
+    /// The live activity the pointer was resting on when a reveal was due; hover waits until the
+    /// pointer leaves it, so the agent is asked once per pill, not every tick.
+    private var restingPill: NSRect?
     private static let revealDwell: TimeInterval = 0.25
     /// How long revealed items stay after the pointer leaves the bar; set in Arrange.
     private static var hideDelay: TimeInterval {
@@ -61,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 let retry = self.model.accessError || self.model.writePending
                 if retry || self.window?.isVisible == true { self.model.refresh() }
                 if retry, !self.model.accessError { self.model.apply() }
+                // Once Full Disk Access is granted with Arrange open, where the banner explains it.
+                if !self.model.accessError, self.window?.isVisible == true { LiveActivities.requestAccessOnce() }
             }
         }
 
@@ -109,14 +114,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             hoverSuppressed = false
             enteredBarAt = nil
         }
+        let mouse = NSEvent.mouseLocation
+        if let pill = restingPill, !onBar || !pill.contains(mouse) { restingPill = nil }
 
         // A click reveal already includes Hidden, so there's nothing to check while it's up.
-        if onBar, !model.isShowing, !hoverSuppressed, model.hasHidden {
+        if onBar, !model.isShowing, !hoverSuppressed, model.hasHidden, restingPill == nil {
             if let entered = enteredBarAt {
                 if Date().timeIntervalSince(entered) >= Self.revealDwell {
                     enteredBarAt = nil
-                    model.setShown(hover: true, click: model.clickShown)
-                    updateIcon()
+                    // Revealing would push the pill left, out from under a click.
+                    if let pill = LiveActivities.pill(at: mouse) {
+                        restingPill = pill
+                    } else {
+                        model.setShown(hover: true, click: model.clickShown)
+                        updateIcon()
+                    }
                 }
             } else {
                 enteredBarAt = Date()
@@ -301,6 +313,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func openArrange() {
         model.refresh()
+        // Only from Arrange, so launching at login or after an update never shows a system prompt,
+        // and before the banner's button can open Settings without the app listed there.
+        if !model.accessError { LiveActivities.requestAccessOnce() }
         if window == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: ArrangeView(model: model)))
             window.title = "smpl.menubar"
